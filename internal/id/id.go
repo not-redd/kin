@@ -24,43 +24,43 @@ package id
 //	 63    60 59                         32 31                              0
 //	┌────────┬─────────────────────────────┬────────────────────────────────┐
 //	│ flags  │         generation          │             index              │
-//	│ 4 bit  │           28 bit            │             32 bit             │
+//	│ 4 bit  │           30 bit            │             30 bit             │
 //	└────────┴─────────────────────────────┴────────────────────────────────┘
 //
 //	flags       bits 63..60  PAIR (bit 63) = 0; bits 62..60 reserved, must be 0.
-//	generation  bits 59..32  incremented each time the index is recycled;
+//	generation  bits 59..30  incremented each time the index is recycled;
 //	                         a handle whose generation does not match is stale.
-//	index       bits 31..0   slot in the entity index; identifies the entity.
+//	index       bits 29..0   slot in the entity index; identifies the entity.
 //
 // Pair layout:
 //
 //	 63    60 59                         32 31                              0
 //	┌────────┬─────────────────────────────┬────────────────────────────────┐
 //	│ flags  │        relationship         │             target             │
-//	│ 4 bit  │           28 bit            │             32 bit             │
+//	│ 4 bit  │           30 bit            │             30 bit             │
 //	└────────┴─────────────────────────────┴────────────────────────────────┘
 //
 //	flags         bits 63..60  PAIR (bit 63) = 1; bits 62..60 reserved, must be 0.
-//	relationship  bits 59..32  index of the relationship entity (generation dropped).
-//	target        bits 31..0   index of the target entity (generation dropped).
+//	relationship  bits 59..30  index of the relationship entity (generation dropped).
+//	target        bits 29..0   index of the target entity (generation dropped).
 type ID uint64
 
 const (
 	pairBit        ID = 63
-	generationBits ID = 28
-	indexBits      ID = 32
+	GenerationBits ID = 30
+	IndexBits      ID = 30
 
 	pairFlag                     ID = 1 << pairBit
-	generationOrRelationshipMask ID = ((1 << generationBits) - 1)
-	indexMask                    ID = (1 << indexBits) - 1
+	generationOrRelationshipMask ID = ((1 << GenerationBits) - 1)
+	indexMask                    ID = (1 << IndexBits) - 1
 )
 
 func NewEntity(generation, index uint32) ID {
-	return ID((uint64(generation) << 32) | uint64(index))
+	return ID((uint64(generation) << uint64(GenerationBits)) | uint64(index))
 }
 
 func NewPair(relationship, target uint32) ID {
-	return ID(uint64(pairFlag) | (uint64(relationship) << 32) | uint64(target))
+	return ID(uint64(pairFlag) | (uint64(relationship) << uint64(GenerationBits)) | uint64(target))
 }
 
 func (id ID) IsPair() bool {
@@ -72,5 +72,5 @@ func (id ID) IndexOrTarget() uint32 {
 }
 
 func (id ID) GenerationOrRelationship() uint32 {
-	return uint32((id >> 32) & generationOrRelationshipMask)
+	return uint32((id >> GenerationBits) & generationOrRelationshipMask)
 }

@@ -18,5 +18,6 @@ This repository is for learning. All code here is written by the human.
 - Review the codebase structure and architecture.
 - Suggest improvements to existing code.
 - help user write the test code, but only for test code.
+- Provide the shape that user need to implement, with a fully implemented skeleton and explain.
 
 If asked to "just write it", decline and offer the next hint instead.

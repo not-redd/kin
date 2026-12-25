@@ -1,11 +1,10 @@
 package id
 
-import (
-	"math"
-	"testing"
-)
+import "testing"
 
-const maxGeneration = 1<<28 - 1 // largest value that fits the 28-bit generation/relationship field
+// maxField is the largest value that fits a 30-bit field
+// (generation/relationship in bits 59..30, index/target in bits 29..0).
+const maxField = 1<<30 - 1
 
 func TestIdFields(t *testing.T) {
 	tests := []struct {
@@ -15,10 +14,10 @@ func TestIdFields(t *testing.T) {
 		low    uint32 // index (entity) or target (pair)
 		high   uint32 // generation (entity) or relationship (pair)
 	}{
-		{"entity", 0x0000_0002_0000_0007, false, 7, 2},
-		{"pair", 0x8000_012C_0000_0007, true, 7, 300},
-		{"entity max fields", 0x0FFF_FFFF_FFFF_FFFF, false, 0xFFFF_FFFF, 0x0FFF_FFFF},
-		{"pair max relationship", 0x8FFF_FFFF_0000_0001, true, 1, 0x0FFF_FFFF},
+		{"entity", 0x0000_0000_8000_0007, false, 7, 2},
+		{"pair", 0x8000_004B_0000_0007, true, 7, 300},
+		{"entity max fields", 0x0FFF_FFFF_FFFF_FFFF, false, maxField, maxField},
+		{"pair max relationship", 0x8FFF_FFFF_C000_0001, true, 1, maxField},
 		{"zero", 0, false, 0, 0},
 	}
 
@@ -45,10 +44,11 @@ func TestNewEntityRoundTrip(t *testing.T) {
 		want       ID
 	}{
 		{"zero", 0, 0, 0},
-		{"small", 2, 7, 0x0000_0002_0000_0007},
-		{"max index", 0, math.MaxUint32, 0x0000_0000_FFFF_FFFF},
-		{"max generation", maxGeneration, 0, 0x0FFF_FFFF_0000_0000},
-		{"max both", maxGeneration, math.MaxUint32, 0x0FFF_FFFF_FFFF_FFFF},
+		{"generation 1 starts at bit 30", 1, 0, 0x0000_0000_4000_0000},
+		{"small", 2, 7, 0x0000_0000_8000_0007},
+		{"max index", 0, maxField, 0x0000_0000_3FFF_FFFF},
+		{"max generation", maxField, 0, 0x0FFF_FFFF_C000_0000},
+		{"max both", maxField, maxField, 0x0FFF_FFFF_FFFF_FFFF},
 	}
 
 	for _, tt := range tests {
@@ -78,10 +78,11 @@ func TestNewPairRoundTrip(t *testing.T) {
 		want         ID
 	}{
 		{"zero", 0, 0, 0x8000_0000_0000_0000},
-		{"small", 300, 7, 0x8000_012C_0000_0007},
-		{"max target", 1, math.MaxUint32, 0x8000_0001_FFFF_FFFF},
-		{"max relationship", maxGeneration, 1, 0x8FFF_FFFF_0000_0001},
-		{"max both", maxGeneration, math.MaxUint32, 0x8FFF_FFFF_FFFF_FFFF},
+		{"relationship 1 starts at bit 30", 1, 0, 0x8000_0000_4000_0000},
+		{"small", 300, 7, 0x8000_004B_0000_0007},
+		{"max target", 1, maxField, 0x8000_0000_7FFF_FFFF},
+		{"max relationship", maxField, 1, 0x8FFF_FFFF_C000_0001},
+		{"max both", maxField, maxField, 0x8FFF_FFFF_FFFF_FFFF},
 	}
 
 	for _, tt := range tests {
@@ -107,8 +108,8 @@ func TestNewPairRoundTrip(t *testing.T) {
 func TestConstructorsLeaveReservedBitsZero(t *testing.T) {
 	const reserved ID = 0x7 << 60
 	ids := map[string]ID{
-		"entity max": NewEntity(maxGeneration, math.MaxUint32),
-		"pair max":   NewPair(maxGeneration, math.MaxUint32),
+		"entity max": NewEntity(maxField, maxField),
+		"pair max":   NewPair(maxField, maxField),
 	}
 	for name, v := range ids {
 		if v&reserved != 0 {

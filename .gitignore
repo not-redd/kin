@@ -1,4 +1,3 @@
-gitignore
 # --- Go ---
 *.exe
 *.exe~
@@ -28,7 +27,7 @@ crash-*.txt
 # shader / asset caches
 *.spv.cache
 .cache/
-# large raw art sources (keep exported assets, ignore working files)
+# backup files from art tools
 *.blend1
 *.psd~
 *.kra~
@@ -40,3 +39,6 @@ crash-*.txt
 *.swp
 .DS_Store
 Thumbs.db
+
+# --- Tools ---
+.claude/

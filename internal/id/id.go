@@ -51,7 +51,7 @@ const (
 	indexBits      = 32
 
 	pairFlag                     Id = 1 << pairBit
-	generationOrRelationshipMask    = ((1 << generationBits) - 1) << 32
+	generationOrRelationshipMask    = ((1 << generationBits) - 1) 
 	indexMask                    Id = (1 << indexBits) - 1
 )
 

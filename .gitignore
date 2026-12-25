@@ -1,0 +1,42 @@
+gitignore
+# --- Go ---
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+coverage.*
+*.prof
+/bin/
+/dist/
+vendor/
+
+# --- Game dev ---
+# build output / packaged games
+/build/
+*.app
+*.apk
+*.ipa
+# runtime artifacts
+*.log
+saves/
+screenshots/
+*.dmp
+crash-*.txt
+# shader / asset caches
+*.spv.cache
+.cache/
+# large raw art sources (keep exported assets, ignore working files)
+*.blend1
+*.psd~
+*.kra~
+
+# --- Editors & OS ---
+.vscode/
+.idea/
+.zed/
+*.swp
+.DS_Store
+Thumbs.db

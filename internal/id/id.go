@@ -1,6 +1,6 @@
 package id
 
-// An Id is a 64-bit value that identifies something which can be added to an entity: either
+// An ID is a 64-bit value that identifies something which can be added to an entity: either
 // a single entity (used as an entity, component, or tag), or a pair of two entities (Relationship, Target).
 //
 // Bit layout (bit 63 is the most significant bit, bit 0 the least):
@@ -43,26 +43,30 @@ package id
 //	flags         bits 63..60  PAIR (bit 63) = 1; bits 62..60 reserved, must be 0.
 //	relationship  bits 59..32  index of the relationship entity (generation dropped).
 //	target        bits 31..0   index of the target entity (generation dropped).
-type Id uint64
+type ID uint64
 
 const (
 	pairBit        = 63
 	generationBits = 28
 	indexBits      = 32
 
-	pairFlag                     Id = 1 << pairBit
+	pairFlag                     ID = 1 << pairBit
 	generationOrRelationshipMask    = ((1 << generationBits) - 1) 
-	indexMask                    Id = (1 << indexBits) - 1
+	indexMask                    ID = (1 << indexBits) - 1
 )
 
-func (id Id) IsPair() bool {
+func New() ID {
+	return ID(0)
+}
+
+func (id ID) IsPair() bool {
 	return id&pairFlag != 0
 }
 
-func (id Id) IndexOrTarget() uint32 {
+func (id ID) IndexOrTarget() uint32 {
 	return uint32(id & indexMask)
 }
 
-func (id Id) GenerationOrRelationship() uint32 {
+func (id ID) GenerationOrRelationship() uint32 {
 	return uint32((id >> 32) & generationOrRelationshipMask)
 }

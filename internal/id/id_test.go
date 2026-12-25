@@ -5,7 +5,7 @@ import "testing"
 func TestIdFields(t *testing.T) {
 	tests := []struct {
 		name   string
-		id     Id
+		id     ID
 		isPair bool
 		low    uint32 // index (entity) or target (pair)
 		high   uint32 // generation (entity) or relationship (pair)

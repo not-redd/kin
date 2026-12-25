@@ -1,6 +1,11 @@
 package id
 
-import "testing"
+import (
+	"math"
+	"testing"
+)
+
+const maxGeneration = 1<<28 - 1 // largest value that fits the 28-bit generation/relationship field
 
 func TestIdFields(t *testing.T) {
 	tests := []struct {
@@ -29,5 +34,85 @@ func TestIdFields(t *testing.T) {
 				t.Errorf("GenerationOrRelationship() = %d, want %d", got, tt.high)
 			}
 		})
+	}
+}
+
+func TestNewEntityRoundTrip(t *testing.T) {
+	tests := []struct {
+		name       string
+		generation uint32
+		index      uint32
+		want       ID
+	}{
+		{"zero", 0, 0, 0},
+		{"small", 2, 7, 0x0000_0002_0000_0007},
+		{"max index", 0, math.MaxUint32, 0x0000_0000_FFFF_FFFF},
+		{"max generation", maxGeneration, 0, 0x0FFF_FFFF_0000_0000},
+		{"max both", maxGeneration, math.MaxUint32, 0x0FFF_FFFF_FFFF_FFFF},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := NewEntity(tt.generation, tt.index)
+			if e != tt.want {
+				t.Errorf("NewEntity(%d, %d) = %#016x, want %#016x", tt.generation, tt.index, uint64(e), uint64(tt.want))
+			}
+			if e.IsPair() {
+				t.Errorf("NewEntity(%d, %d).IsPair() = true, want false", tt.generation, tt.index)
+			}
+			if got := e.IndexOrTarget(); got != tt.index {
+				t.Errorf("index = %d, want %d", got, tt.index)
+			}
+			if got := e.GenerationOrRelationship(); got != tt.generation {
+				t.Errorf("generation = %d, want %d", got, tt.generation)
+			}
+		})
+	}
+}
+
+func TestNewPairRoundTrip(t *testing.T) {
+	tests := []struct {
+		name         string
+		relationship uint32
+		target       uint32
+		want         ID
+	}{
+		{"zero", 0, 0, 0x8000_0000_0000_0000},
+		{"small", 300, 7, 0x8000_012C_0000_0007},
+		{"max target", 1, math.MaxUint32, 0x8000_0001_FFFF_FFFF},
+		{"max relationship", maxGeneration, 1, 0x8FFF_FFFF_0000_0001},
+		{"max both", maxGeneration, math.MaxUint32, 0x8FFF_FFFF_FFFF_FFFF},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p := NewPair(tt.relationship, tt.target)
+			if p != tt.want {
+				t.Errorf("NewPair(%d, %d) = %#016x, want %#016x", tt.relationship, tt.target, uint64(p), uint64(tt.want))
+			}
+			if !p.IsPair() {
+				t.Errorf("NewPair(%d, %d).IsPair() = false, want true", tt.relationship, tt.target)
+			}
+			if got := p.IndexOrTarget(); got != tt.target {
+				t.Errorf("target = %d, want %d", got, tt.target)
+			}
+			if got := p.GenerationOrRelationship(); got != tt.relationship {
+				t.Errorf("relationship = %d, want %d", got, tt.relationship)
+			}
+		})
+	}
+}
+
+// Reserved flag bits 62..60 must stay zero for every valid input.
+func TestConstructorsLeaveReservedBitsZero(t *testing.T) {
+	const reserved ID = 0x7 << 60
+	ids := map[string]ID{
+		"entity max": NewEntity(maxGeneration, math.MaxUint32),
+		"pair max":   NewPair(maxGeneration, math.MaxUint32),
+	}
+	for name, v := range ids {
+		if v&reserved != 0 {
+			t.Errorf("%s: reserved bits set in %#016x", name, uint64(v))
+		}
 	}
 }

@@ -46,17 +46,21 @@ package id
 type ID uint64
 
 const (
-	pairBit        = 63
-	generationBits = 28
-	indexBits      = 32
+	pairBit        ID = 63
+	generationBits ID = 28
+	indexBits      ID = 32
 
 	pairFlag                     ID = 1 << pairBit
-	generationOrRelationshipMask    = ((1 << generationBits) - 1) 
+	generationOrRelationshipMask ID = ((1 << generationBits) - 1)
 	indexMask                    ID = (1 << indexBits) - 1
 )
 
-func New() ID {
-	return ID(0)
+func NewEntity(generation, index uint32) ID {
+	return ID((uint64(generation) << 32) | uint64(index))
+}
+
+func NewPair(relationship, target uint32) ID {
+	return ID(uint64(pairFlag) | (uint64(relationship) << 32) | uint64(target))
 }
 
 func (id ID) IsPair() bool {

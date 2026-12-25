@@ -1,11 +1,14 @@
 package kin
 
 import (
+	"github.com/not-redd/kin/internal/entity"
 	"github.com/not-redd/kin/internal/id"
 )
 
 
-type World struct {}
+type World struct {
+	index *entity.Index
+}
 
 func NewWorld() *World {
 	return &World{}

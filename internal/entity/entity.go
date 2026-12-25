@@ -21,3 +21,26 @@ func NewIndex() *Index {
 	panic("TODO")
 }
 
+func (*Index) Create() id.ID {
+	panic("TODO")
+}
+
+func (*Index) Destroy(id.ID) {
+	panic("TODO")
+}
+
+func (*Index) Alive(id.ID) bool {
+	panic("TODO")
+}
+
+func (*Index) Get(id.ID) (record, bool) {
+	panic("TODO")
+}
+
+func (*Index) IsAlive(id.ID) bool {
+	panic("TODO")
+}
+
+func (*Index) Len() int {
+	panic("TODO")
+}

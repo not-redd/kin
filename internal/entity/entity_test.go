@@ -1,0 +1,188 @@
+package entity
+
+import (
+	"testing"
+
+	"github.com/not-redd/kin/internal/id"
+)
+
+func TestCreateReturnsLiveEntity(t *testing.T) {
+	x := NewIndex()
+	e := x.Create()
+
+	if e.IsPair() {
+		t.Fatalf("Create() returned a pair: %#016x", uint64(e))
+	}
+	if !x.IsAlive(e) {
+		t.Fatalf("IsAlive(%#016x) = false right after Create", uint64(e))
+	}
+}
+
+func TestCreateReturnsUniqueIDs(t *testing.T) {
+	x := NewIndex()
+	seen := make(map[id.ID]bool)
+	for i := 0; i < 1000; i++ {
+		e := x.Create()
+		if seen[e] {
+			t.Fatalf("Create() returned %#016x twice", uint64(e))
+		}
+		seen[e] = true
+	}
+}
+
+func TestDestroyKillsEntity(t *testing.T) {
+	x := NewIndex()
+	e := x.Create()
+	x.Destroy(e)
+
+	if x.IsAlive(e) {
+		t.Fatalf("IsAlive = true after Destroy")
+	}
+}
+
+func TestDestroyDoesNotAffectOthers(t *testing.T) {
+	x := NewIndex()
+	a := x.Create()
+	b := x.Create()
+	x.Destroy(a)
+
+	if !x.IsAlive(b) {
+		t.Fatalf("destroying a killed b")
+	}
+}
+
+func TestRecycleReusesIndexWithNewGeneration(t *testing.T) {
+	x := NewIndex()
+	old := x.Create()
+	x.Destroy(old)
+	reused := x.Create()
+
+	if reused.IndexOrTarget() != old.IndexOrTarget() {
+		t.Fatalf("index = %d, want recycled index %d", reused.IndexOrTarget(), old.IndexOrTarget())
+	}
+	if reused.GenerationOrRelationship() == old.GenerationOrRelationship() {
+		t.Fatalf("recycled entity kept generation %d", old.GenerationOrRelationship())
+	}
+	if reused == old {
+		t.Fatalf("recycled entity has the same id as the destroyed one")
+	}
+}
+
+func TestStaleHandleIsNotAlive(t *testing.T) {
+	x := NewIndex()
+	old := x.Create()
+	x.Destroy(old)
+	reused := x.Create() // takes old's slot
+
+	if x.IsAlive(old) {
+		t.Errorf("stale handle reported alive after its slot was reused")
+	}
+	if !x.IsAlive(reused) {
+		t.Errorf("new handle in recycled slot reported dead")
+	}
+}
+
+// Destroying the same entity twice must not put its index on the free list twice,
+// otherwise two later Creates would hand out the same slot.
+func TestDoubleDestroyIsNoop(t *testing.T) {
+	x := NewIndex()
+	e := x.Create()
+	x.Destroy(e)
+	x.Destroy(e)
+
+	a := x.Create()
+	b := x.Create()
+	if a.IndexOrTarget() == b.IndexOrTarget() {
+		t.Fatalf("double Destroy let two live entities share index %d", a.IndexOrTarget())
+	}
+	if !x.IsAlive(a) || !x.IsAlive(b) {
+		t.Fatalf("both entities should be alive")
+	}
+}
+
+// Destroying a stale handle must not kill the entity that now lives in that slot.
+func TestDestroyStaleHandleIsNoop(t *testing.T) {
+	x := NewIndex()
+	old := x.Create()
+	x.Destroy(old)
+	reused := x.Create()
+
+	x.Destroy(old)
+
+	if !x.IsAlive(reused) {
+		t.Fatalf("destroying a stale handle killed the current entity")
+	}
+}
+
+func TestIsAliveRejectsUnknownAndPairs(t *testing.T) {
+	x := NewIndex()
+	e := x.Create()
+
+	tests := map[string]id.ID{
+		"index never created":   id.NewEntity(0, 12345),
+		"wrong generation":      id.NewEntity(e.GenerationOrRelationship()+1, e.IndexOrTarget()),
+		"pair with live fields": id.NewPair(e.GenerationOrRelationship(), e.IndexOrTarget()),
+	}
+	for name, v := range tests {
+		if x.IsAlive(v) {
+			t.Errorf("%s: IsAlive(%#016x) = true, want false", name, uint64(v))
+		}
+	}
+}
+
+func TestDestroyUnknownDoesNotPanic(t *testing.T) {
+	x := NewIndex()
+	x.Destroy(id.NewEntity(0, 12345)) // index never created
+	x.Destroy(id.NewPair(0, 0))       // not an entity
+}
+
+func TestGenerationWrapsToZero(t *testing.T) {
+	x := NewIndex()
+	e := x.Create()
+	i := e.IndexOrTarget()
+
+	// Fast-forward this slot to the last generation instead of recycling it 2^30 times.
+	x.records[i].generation = MaxGeneration
+	last := id.NewEntity(MaxGeneration, i)
+	if !x.IsAlive(last) {
+		t.Fatalf("setup: entity at MaxGeneration should be alive")
+	}
+
+	x.Destroy(last)
+	next := x.Create()
+
+	if next.IndexOrTarget() != i {
+		t.Fatalf("index = %d, want recycled index %d", next.IndexOrTarget(), i)
+	}
+	if g := next.GenerationOrRelationship(); g != 0 {
+		t.Fatalf("generation after MaxGeneration = %d, want 0", g)
+	}
+	if next.IsPair() {
+		t.Fatalf("generation overflowed into the flag bits: %#016x", uint64(next))
+	}
+}
+
+func TestLen(t *testing.T) {
+	x := NewIndex()
+	if n := x.Len(); n != 0 {
+		t.Fatalf("Len() of new index = %d, want 0", n)
+	}
+
+	a := x.Create()
+	x.Create()
+	x.Create()
+	if n := x.Len(); n != 3 {
+		t.Fatalf("Len() after 3 Creates = %d, want 3", n)
+	}
+
+	x.Destroy(a)
+	x.Destroy(a) // no-op
+	if n := x.Len(); n != 2 {
+		t.Fatalf("Len() after Destroy = %d, want 2", n)
+	}
+
+	x.Create() // recycles a's slot
+	if n := x.Len(); n != 3 {
+		t.Fatalf("Len() after recycle = %d, want 3", n)
+	}
+}

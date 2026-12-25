@@ -61,6 +61,9 @@ func (idx *Index) Destroy(e id.ID) bool {
 	r := &idx.records[e.Index()]
 	r.alive = false
 	r.generation++
+	if r.generation > LargestGeneration {
+		r.generation = 0
+	}
 	idx.free = append(idx.free, e.Index())
 	return true
 }

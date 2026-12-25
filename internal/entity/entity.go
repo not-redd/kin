@@ -5,7 +5,7 @@ import (
 )
 
 const (
-	LargestEntities   = 1<<id.IndexBits - 1
+	LargestIndex   = 1<<id.IndexBits - 1
 	LargestGeneration = 1<<id.GenerationBits - 1
 )
 
@@ -40,7 +40,7 @@ func (idx *Index) Create() id.ID {
 
 	newIdx := uint32(len(idx.records))
 
-	if newIdx > LargestEntities {
+	if newIdx > LargestIndex {
 		panic("max entities reached")
 	}
 
@@ -53,7 +53,6 @@ func (idx *Index) Create() id.ID {
 }
 
 func (idx *Index) Destroy(e id.ID) bool {
-
 	if !idx.IsAlive(e) {
 		return false
 	}
@@ -69,7 +68,7 @@ func (idx *Index) Destroy(e id.ID) bool {
 }
 
 func (idx *Index) IsAlive(e id.ID) bool {
-	if e.Index() >= uint32(len(idx.records)) || e.IsPair() {
+	if e.IsPair() || e.Index() >= uint32(len(idx.records)) {
 		return false
 	}
 
@@ -79,7 +78,7 @@ func (idx *Index) IsAlive(e id.ID) bool {
 }
 
 func (idx *Index) Get(e id.ID) (record, bool) {
-	if e.Index() >= uint32(len(idx.records)) {
+	if !idx.IsAlive(e) {
 		return record{}, false
 	}
 

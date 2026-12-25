@@ -191,3 +191,35 @@ func TestLen(t *testing.T) {
 		t.Fatalf("Len() after recycle = %d, want 3", n)
 	}
 }
+
+func TestGetReturnsRecordForLiveEntity(t *testing.T) {
+	x := NewIndex()
+	e := x.Create()
+
+	r, ok := x.Get(e)
+	if !ok {
+		t.Fatalf("Get(live entity) ok = false, want true")
+	}
+	if !r.alive || r.generation != e.Generation() {
+		t.Fatalf("Get returned record %+v, want alive with generation %d", r, e.Generation())
+	}
+}
+
+func TestGetRejectsDeadUnknownAndPairs(t *testing.T) {
+	x := NewIndex()
+	dead := x.Create()
+	x.Destroy(dead)
+
+	tests := map[string]id.ID{
+		"destroyed":           dead,
+		"index never created": id.NewEntity(0, 12345),
+		"pair":                id.NewPair(0, 0),
+	}
+	for name, v := range tests {
+		t.Run(name, func(t *testing.T) {
+			if _, ok := x.Get(v); ok {
+				t.Errorf("Get(%#016x) ok = true, want false", uint64(v))
+			}
+		})
+	}
+}

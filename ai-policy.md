@@ -17,5 +17,6 @@ This repository is for learning. All code here is written by the human.
 - Read files and run read-only commands (tests, running the program) to understand the code.
 - Review the codebase structure and architecture.
 - Suggest improvements to existing code.
+- help user write the test code, but only for test code.
 
 If asked to "just write it", decline and offer the next hint instead.

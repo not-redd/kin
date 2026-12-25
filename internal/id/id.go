@@ -71,6 +71,14 @@ func (id ID) IndexOrTarget() uint32 {
 	return uint32(id & indexMask)
 }
 
+func (id ID) Index() uint32 {
+	return uint32(id & indexMask)
+}
+
 func (id ID) GenerationOrRelationship() uint32 {
+	return uint32((id >> GenerationBits) & generationOrRelationshipMask)
+}
+
+func (id ID) Generation() uint32 {
 	return uint32((id >> GenerationBits) & generationOrRelationshipMask)
 }

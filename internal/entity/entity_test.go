@@ -142,8 +142,8 @@ func TestGenerationWrapsToZero(t *testing.T) {
 	i := e.IndexOrTarget()
 
 	// Fast-forward this slot to the last generation instead of recycling it 2^30 times.
-	x.records[i].generation = MaxGeneration
-	last := id.NewEntity(MaxGeneration, i)
+	x.records[i].generation = LargestGeneration
+	last := id.NewEntity(LargestGeneration, i)
 	if !x.IsAlive(last) {
 		t.Fatalf("setup: entity at MaxGeneration should be alive")
 	}
@@ -157,8 +157,13 @@ func TestGenerationWrapsToZero(t *testing.T) {
 	if g := next.GenerationOrRelationship(); g != 0 {
 		t.Fatalf("generation after MaxGeneration = %d, want 0", g)
 	}
-	if next.IsPair() {
-		t.Fatalf("generation overflowed into the flag bits: %#016x", uint64(next))
+	// The getter masks the generation, so a missing wrap can still read back as 0.
+	// Compare the whole ID to catch overflow into the flag bits.
+	if want := id.NewEntity(0, i); next != want {
+		t.Fatalf("id after wrap = %#016x, want %#016x (generation overflowed into the flag bits)", uint64(next), uint64(want))
+	}
+	if !x.IsAlive(next) {
+		t.Fatalf("entity created after generation wrap is not alive")
 	}
 }
 

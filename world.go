@@ -5,13 +5,14 @@ import (
 	"github.com/not-redd/kin/internal/id"
 )
 
-
 type World struct {
 	index *entity.Index
 }
 
 func NewWorld() *World {
-	return &World{}
+	return &World{
+		index: entity.NewIndex(),
+	}
 }
 
 // Spawn creates a new entity in the world.

@@ -41,7 +41,37 @@ func (r *Registry) LookupByID(id id.ID) (Info, bool) {
 }
 
 func CheckNeedGCScan(t reflect.Type) bool {
-	return t.Kind() != reflect.Struct || t.NumField() > 0
+	switch t.Kind() {
+	case reflect.Bool,
+		reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32, reflect.Uint64, reflect.Uintptr,
+		reflect.Float32, reflect.Float64,
+		reflect.Complex64, reflect.Complex128:
+		return false
+
+	case reflect.String, reflect.Pointer, reflect.UnsafePointer,
+		reflect.Slice, reflect.Map, reflect.Chan, reflect.Func, reflect.Interface:
+		return true
+
+	case reflect.Array:
+		// if it is fixed-size, check element type
+		if t.Len() > 0 && CheckNeedGCScan(t.Elem()) {
+			return true
+		}
+		return false
+
+	case reflect.Struct:
+		for field := range t.Fields() {
+			if CheckNeedGCScan(field.Type) {
+				return true
+			}
+		}
+		return false
+
+	default:
+		// we mark it as needing GC scan since it is an unknown kind, we do it for safety
+		return true
+	}
 }
 
 func (r *Registry) Add[T any](id id.ID) bool {
@@ -57,8 +87,8 @@ func (r *Registry) Add[T any](id id.ID) bool {
 	info := Info{
 		ID:         id,
 		Type:       t,
-		Size:       uintptr(reflect.TypeOf(t).Size()),
-		Align:      uintptr(reflect.TypeOf(t).Align()),
+		Size:       uintptr(t.Size()),
+		Align:      uintptr(t.Align()),
 		NeedGCScan: CheckNeedGCScan(t),
 	}
 	r.byType[t] = info

@@ -3,6 +3,7 @@ package kin
 import (
 	"encoding/binary"
 	"reflect"
+	"slices"
 
 	"github.com/not-redd/kin/internal/component"
 	"github.com/not-redd/kin/internal/entity"
@@ -15,25 +16,122 @@ type ID = id.ID
 type World struct {
 	index      *entity.Index
 	registry   *component.Registry
+	empty      *component.Table
 	tables     []*component.Table
 	tableByKey map[string]*component.Table
 }
 
 func NewWorld() *World {
 	return &World{
-		index:    entity.NewIndex(),
-		registry: component.NewRegistry(),
+		index:      entity.NewIndex(),
+		registry:   component.NewRegistry(),
+		empty:      component.NewTable(make([]id.ID, 0), make([]component.Info, 0)),
 	}
 }
 
 // Spawn creates a new entity in the world.
 func (w *World) Spawn() id.ID {
-	return w.index.Create()
+	e := w.index.Create()
+	row := w.empty.AppendRow(e)
+	w.index.SetLocation(e, w.empty, row)
+	return e
 }
 
 // Destroy removes an entity from the world.
 func (w *World) Destroy(entity ID) bool {
+	table, row, ok := w.index.Location(entity)
+	if !ok {
+		return false
+	}
+	_, isComponent := w.registry.LookupByID(entity)
+	if isComponent {
+		return false
+	}
+	movedE, moved := table.RemoveRow(row)
+	if moved {
+		w.index.SetLocation(movedE, table, row)
+	}
 	return w.index.Destroy(entity)
+}
+
+func (w *World) Set[T any](e ID, v T) {
+	table, row, ok := w.index.Location(e)
+	if !ok {
+		panic("entity not found")
+	}
+
+	c := w.ComponentID[T]()
+
+	if !table.Has(c) {
+		ids := slices.Clone(table.IDs())
+		ids = append(ids, c)
+		slices.Sort(ids)
+
+		dst := w.tableFor(ids)
+		dstRow, movedE, moved := table.MoveRowTo(dst, row)
+		w.index.SetLocation(e, dst, dstRow)
+		if moved {
+			w.index.SetLocation(movedE, table, row)
+		}
+		table, row = dst, dstRow
+	}
+
+	col := table.Column(c)
+	// it is a tag
+	if col == nil {
+		return
+	}
+
+	*(*T)(col.Ptr(row)) = v
+}
+
+// Get returns a pointer to e's T component, or nil if e doesn't have it.
+// The pointer is valid until the next structural change (Set/Remove/Spawn/Destroy).
+func (w *World) Get[T any](e ID) *T {
+	c := w.ComponentID[T]()
+	table, row, ok := w.index.Location(e)
+	if !ok || !table.Has(c) {
+		return nil
+	}
+	col := table.Column(c)
+	if col == nil {
+		return nil
+	}
+	return (*T)(col.Ptr(row))
+}
+
+// Has reports whether e has component T (tags included).
+func (w *World) Has[T any](e ID) bool {
+	c := w.ComponentID[T]()
+	table, _, ok := w.index.Location(e)
+	if !ok {
+		return false
+	}
+	return table.Has(c)
+}
+
+// Remove takes component T away from e. Does nothing if e doesn't have it.
+func (w *World) Remove[T any](e ID) {
+	c := w.ComponentID[T]()
+	table, row, ok := w.index.Location(e)
+
+	if !ok {
+		panic("e is not found")
+	}
+
+	if table.Has(c) {
+		ids := slices.Clone(table.IDs())
+		ids = slices.DeleteFunc(ids, func(id id.ID) bool { return id == c })
+		slices.Sort(ids)
+
+		dst := w.tableFor(ids)
+		dstRow, movedE, moved := table.MoveRowTo(dst, row)
+		w.index.SetLocation(e, dst, dstRow)
+		if moved {
+			w.index.SetLocation(movedE, table, row)
+		}
+	}
+
 }
 
 // IsAlive returns true if the entity exists and is alive.
@@ -67,8 +165,8 @@ func tableKey(ids []id.ID) []byte {
 
 func (w *World) tableFor(ids []id.ID) *component.Table {
 
-	key := string(tableKey(ids))
-	if table, ok := w.tableByKey[key]; ok {
+	key := tableKey(ids)
+	if table, ok := w.tableByKey[string(key)]; ok {
 		return table
 	}
 
@@ -87,6 +185,6 @@ func (w *World) tableFor(ids []id.ID) *component.Table {
 	if w.tableByKey == nil {
 		w.tableByKey = make(map[string]*component.Table)
 	}
-	w.tableByKey[key] = table
+	w.tableByKey[string(key)] = table
 	return table
 }

@@ -1,6 +1,7 @@
 package kin_test
 
 import (
+	"runtime"
 	"testing"
 
 	"github.com/not-redd/kin"
@@ -244,5 +245,203 @@ func TestZeroIDIsNeverAnEntity(t *testing.T) {
 	}
 	if w.IsAlive(zero) {
 		t.Fatalf("IsAlive(zero id) = true")
+	}
+}
+
+// --- components on entities ----------------------------------------------------
+
+type name struct{ S string }
+
+func TestSetThenGet(t *testing.T) {
+	w := kin.NewWorld()
+	e := w.Spawn()
+
+	w.Set(e, position{1, 2})
+
+	p := w.Get[position](e)
+	if p == nil || *p != (position{1, 2}) {
+		t.Fatalf("Get after Set = %v, want &{1 2}", p)
+	}
+}
+
+// Each entity must get its own component, not the first row's.
+func TestGetReturnsThatEntitysComponent(t *testing.T) {
+	w := kin.NewWorld()
+	a, b, c := w.Spawn(), w.Spawn(), w.Spawn()
+	w.Set(a, position{1, 1})
+	w.Set(b, position{2, 2})
+	w.Set(c, position{3, 3})
+
+	for e, want := range map[kin.ID]position{a: {1, 1}, b: {2, 2}, c: {3, 3}} {
+		if got := w.Get[position](e); got == nil || *got != want {
+			t.Errorf("Get(%#016x) = %v, want %v", uint64(e), got, want)
+		}
+	}
+}
+
+func TestSetExistingComponentUpdatesValue(t *testing.T) {
+	w := kin.NewWorld()
+	e := w.Spawn()
+	w.Set(e, position{1, 1})
+	w.Set(e, position{5, 5})
+
+	if got := w.Get[position](e); got == nil || *got != (position{5, 5}) {
+		t.Fatalf("Get = %v, want &{5 5}", got)
+	}
+}
+
+// Adding a second component moves the entity to a new table; the first
+// component's value must come along.
+func TestSetSecondComponentKeepsFirst(t *testing.T) {
+	w := kin.NewWorld()
+	e := w.Spawn()
+	w.Set(e, position{1, 2})
+	w.Set(e, name{"hero"})
+
+	if got := w.Get[position](e); got == nil || *got != (position{1, 2}) {
+		t.Errorf("position = %v after adding name, want &{1 2}", got)
+	}
+	if got := w.Get[name](e); got == nil || got.S != "hero" {
+		t.Errorf("name = %v, want &{hero}", got)
+	}
+}
+
+func TestGetMissingComponentIsNil(t *testing.T) {
+	w := kin.NewWorld()
+	e := w.Spawn()
+	w.Set(e, position{1, 2})
+
+	if got := w.Get[velocity](e); got != nil {
+		t.Errorf("Get[velocity] = %v on an entity without it, want nil", got)
+	}
+}
+
+func TestHas(t *testing.T) {
+	w := kin.NewWorld()
+	e := w.Spawn()
+
+	if w.Has[position](e) {
+		t.Errorf("Has[position] = true on a fresh entity")
+	}
+	w.Set(e, position{})
+	w.Set(e, enemy{})
+	if !w.Has[position](e) {
+		t.Errorf("Has[position] = false after Set")
+	}
+	if !w.Has[enemy](e) {
+		t.Errorf("Has[enemy] (tag) = false after Set")
+	}
+	if w.Has[velocity](e) {
+		t.Errorf("Has[velocity] = true, entity never got it")
+	}
+}
+
+func TestTagHasNoData(t *testing.T) {
+	w := kin.NewWorld()
+	e := w.Spawn()
+	w.Set(e, enemy{})
+
+	if got := w.Get[enemy](e); got != nil {
+		t.Errorf("Get[tag] = %v, want nil (tags carry no data)", got)
+	}
+}
+
+func TestRemove(t *testing.T) {
+	w := kin.NewWorld()
+	e := w.Spawn()
+	w.Set(e, position{1, 2})
+	w.Set(e, name{"hero"})
+
+	w.Remove[position](e)
+
+	if w.Has[position](e) {
+		t.Fatalf("Has[position] = true after Remove")
+	}
+	if got := w.Get[name](e); got == nil || got.S != "hero" {
+		t.Errorf("name = %v after removing position, want &{hero}", got)
+	}
+}
+
+func TestRemoveMissingIsNoop(t *testing.T) {
+	w := kin.NewWorld()
+	e := w.Spawn()
+	w.Set(e, position{1, 2})
+
+	w.Remove[velocity](e)
+
+	if got := w.Get[position](e); got == nil || *got != (position{1, 2}) {
+		t.Errorf("position = %v after removing a component it didn't have, want &{1 2}", got)
+	}
+}
+
+// When an entity leaves a table, the last row is swapped into its place.
+// That swapped entity's location must be updated, or its data is lost.
+func TestSwappedEntityKeepsItsData(t *testing.T) {
+	w := kin.NewWorld()
+	a, b, c := w.Spawn(), w.Spawn(), w.Spawn()
+	w.Set(a, position{1, 1})
+	w.Set(b, position{2, 2})
+	w.Set(c, position{3, 3}) // all three in table {position}; c is the last row
+
+	w.Set(a, name{"a"}) // a leaves {position}; c is swapped into a's old row
+
+	if got := w.Get[position](c); got == nil || *got != (position{3, 3}) {
+		t.Errorf("c's position = %v after a moved out, want &{3 3}", got)
+	}
+	if got := w.Get[position](b); got == nil || *got != (position{2, 2}) {
+		t.Errorf("b's position = %v, want &{2 2}", got)
+	}
+}
+
+func TestDestroyKeepsOthersData(t *testing.T) {
+	w := kin.NewWorld()
+	a, b := w.Spawn(), w.Spawn()
+	w.Set(a, position{1, 1})
+	w.Set(b, position{2, 2})
+
+	w.Destroy(a) // b is swapped into a's row
+
+	if got := w.Get[position](b); got == nil || *got != (position{2, 2}) {
+		t.Errorf("b's position = %v after destroying a, want &{2 2}", got)
+	}
+	if got := w.Get[position](a); got != nil {
+		t.Errorf("Get on a destroyed entity = %v, want nil", got)
+	}
+}
+
+func TestComponentEntityCannotBeDestroyed(t *testing.T) {
+	w := kin.NewWorld()
+	c := w.ComponentID[position]()
+
+	if w.Destroy(c) {
+		t.Errorf("Destroy(component) = true, want false")
+	}
+	if !w.IsAlive(c) {
+		t.Errorf("component entity died")
+	}
+}
+
+// Component ids are entities too. Asking about them must not crash.
+func TestComponentEntityCanBeInspected(t *testing.T) {
+	w := kin.NewWorld()
+	c := w.ComponentID[position]()
+
+	if w.Has[velocity](c) {
+		t.Errorf("Has[velocity] on a component entity = true, want false")
+	}
+	if got := w.Get[velocity](c); got != nil {
+		t.Errorf("Get[velocity] on a component entity = %v, want nil", got)
+	}
+}
+
+func TestPointerComponentSurvivesMoves(t *testing.T) {
+	w := kin.NewWorld()
+	e := w.Spawn()
+	w.Set(e, name{"hello"})
+	w.Set(e, position{1, 2}) // moves e, copying name with the write barrier
+	runtime.GC()
+
+	if got := w.Get[name](e); got == nil || got.S != "hello" {
+		t.Errorf("name = %v after a move and GC, want &{hello}", got)
 	}
 }

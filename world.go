@@ -5,6 +5,9 @@ import (
 	"github.com/not-redd/kin/internal/id"
 )
 
+// make internal ID public
+type ID = id.ID
+
 type World struct {
 	index *entity.Index
 }
@@ -22,4 +25,8 @@ func (w *World) Spawn() id.ID {
 
 func (w *World) Destroy(entity id.ID) {
 	w.index.Destroy(entity)
+}
+
+func (w *World) IsAlive(entity id.ID) bool {
+	return w.index.IsAlive(entity)
 }

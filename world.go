@@ -1,6 +1,8 @@
 package kin
 
 import (
+	"reflect"
+
 	"github.com/not-redd/kin/internal/component"
 	"github.com/not-redd/kin/internal/entity"
 	"github.com/not-redd/kin/internal/id"
@@ -36,6 +38,17 @@ func (w *World) IsAlive(entity ID) bool {
 	return w.index.IsAlive(entity)
 }
 
-func (w *World) ComponentByID(id ID) (component.Info, bool) {
-	return w.registry.LookupByID(id)
+func (w *World) ComponentID[T any]() ID {
+	t := reflect.TypeFor[T]()
+	i, ok := w.registry.LookupByType(t)
+	if !ok {
+		c := w.index.Create()
+		ok := w.registry.Add[T](c)
+		if !ok {
+			panic("failed to register a new component")
+		}
+		return c
+	}
+
+	return i.ID
 }

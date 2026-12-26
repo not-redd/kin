@@ -156,3 +156,77 @@ func TestSpawnDestroyChurn(t *testing.T) {
 		}
 	}
 }
+
+type position struct{ X, Y float64 }
+type velocity struct{ X, Y float64 }
+type enemy struct{} // tag
+
+func TestComponentIDIsStable(t *testing.T) {
+	w := kin.NewWorld()
+	first := w.ComponentID[position]()
+	second := w.ComponentID[position]()
+
+	if first != second {
+		t.Fatalf("ComponentID[position] = %#016x then %#016x, want the same id", uint64(first), uint64(second))
+	}
+}
+
+func TestComponentIDDiffersPerType(t *testing.T) {
+	w := kin.NewWorld()
+	ids := map[kin.ID]string{}
+	for name, c := range map[string]kin.ID{
+		"position": w.ComponentID[position](),
+		"velocity": w.ComponentID[velocity](),
+		"enemy":    w.ComponentID[enemy](),
+	} {
+		if other, dup := ids[c]; dup {
+			t.Fatalf("%s and %s share component id %#016x", name, other, uint64(c))
+		}
+		ids[c] = name
+	}
+}
+
+func TestComponentIDIsLiveEntity(t *testing.T) {
+	w := kin.NewWorld()
+	c := w.ComponentID[position]()
+
+	if c.IsPair() {
+		t.Fatalf("component id is a pair: %#016x", uint64(c))
+	}
+	if !w.IsAlive(c) {
+		t.Fatalf("component id %#016x is not a live entity", uint64(c))
+	}
+}
+
+func TestComponentIDDoesNotCollideWithEntities(t *testing.T) {
+	w := kin.NewWorld()
+	e1 := w.Spawn()
+	c := w.ComponentID[position]()
+	e2 := w.Spawn()
+
+	if c == e1 || c == e2 {
+		t.Fatalf("component id %#016x collides with a spawned entity", uint64(c))
+	}
+	if !w.IsAlive(e1) || !w.IsAlive(e2) || !w.IsAlive(c) {
+		t.Fatalf("all three should be alive")
+	}
+}
+
+func TestComponentIDPerWorld(t *testing.T) {
+	w1 := kin.NewWorld()
+	w2 := kin.NewWorld()
+
+	// Register in opposite orders so the two worlds hand out different ids.
+	p1 := w1.ComponentID[position]()
+	v1 := w1.ComponentID[velocity]()
+	v2 := w2.ComponentID[velocity]()
+	p2 := w2.ComponentID[position]()
+
+	if p1 == p2 || v1 == v2 {
+		t.Fatalf("worlds share component ids: position %#016x/%#016x, velocity %#016x/%#016x",
+			uint64(p1), uint64(p2), uint64(v1), uint64(v2))
+	}
+	if w1.ComponentID[position]() != p1 || w2.ComponentID[position]() != p2 {
+		t.Fatalf("each world must keep its own id for position")
+	}
+}

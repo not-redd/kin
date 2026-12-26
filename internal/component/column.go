@@ -7,6 +7,11 @@ import (
 	"github.com/not-redd/kin/internal/id"
 )
 
+type noCopy struct{}
+
+func (*noCopy) Lock()   {}
+func (*noCopy) Unlock() {}
+
 type Column struct {
 
 	// hot path
@@ -20,6 +25,7 @@ type Column struct {
 	typ   reflect.Type
 	slice reflect.Value // []T
 
+	noCopy
 }
 
 func NewColumn(info Info) *Column {

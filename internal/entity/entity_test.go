@@ -223,3 +223,68 @@ func TestGetRejectsDeadUnknownAndPairs(t *testing.T) {
 		})
 	}
 }
+
+// Index 0 is reserved: the zero id.ID means "no entity".
+
+func TestCreateNeverReturnsIndexZero(t *testing.T) {
+	x := NewIndex()
+	for i := 0; i < 100; i++ {
+		if e := x.Create(); e.IndexOrTarget() == 0 {
+			t.Fatalf("Create() #%d returned index 0 (%#016x), which is reserved", i, uint64(e))
+		}
+	}
+}
+
+func TestFirstEntityIsIndexOne(t *testing.T) {
+	x := NewIndex()
+	if got := x.Create().IndexOrTarget(); got != 1 {
+		t.Fatalf("first entity has index %d, want 1", got)
+	}
+}
+
+func TestZeroIDIsNeverAlive(t *testing.T) {
+	x := NewIndex()
+	var zero id.ID
+
+	if x.IsAlive(zero) {
+		t.Fatalf("IsAlive(0) = true in an empty index")
+	}
+	for i := 0; i < 10; i++ {
+		x.Create()
+	}
+	if x.IsAlive(zero) {
+		t.Fatalf("IsAlive(0) = true after creating entities")
+	}
+}
+
+func TestDestroyZeroIsNoop(t *testing.T) {
+	x := NewIndex()
+	e := x.Create()
+
+	if x.Destroy(id.ID(0)) {
+		t.Errorf("Destroy(0) = true, want false")
+	}
+	if !x.IsAlive(e) {
+		t.Errorf("Destroy(0) killed entity %#016x", uint64(e))
+	}
+	if n := x.Len(); n != 1 {
+		t.Errorf("Len() = %d after Destroy(0), want 1", n)
+	}
+}
+
+// Recycling must never hand out the reserved slot either.
+func TestRecycleNeverReturnsIndexZero(t *testing.T) {
+	x := NewIndex()
+	var live []id.ID
+	for i := 0; i < 50; i++ {
+		live = append(live, x.Create())
+	}
+	for _, e := range live {
+		x.Destroy(e)
+	}
+	for i := 0; i < 100; i++ {
+		if e := x.Create(); e.IndexOrTarget() == 0 {
+			t.Fatalf("recycled Create() returned index 0")
+		}
+	}
+}

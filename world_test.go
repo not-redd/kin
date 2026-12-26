@@ -230,3 +230,19 @@ func TestComponentIDPerWorld(t *testing.T) {
 		t.Fatalf("each world must keep its own id for position")
 	}
 }
+
+func TestZeroIDIsNeverAnEntity(t *testing.T) {
+	w := kin.NewWorld()
+	var zero kin.ID
+	for i := 0; i < 10; i++ {
+		if e := w.Spawn(); e == zero {
+			t.Fatalf("Spawn returned the zero id")
+		}
+	}
+	if c := w.ComponentID[position](); c == zero {
+		t.Fatalf("ComponentID returned the zero id")
+	}
+	if w.IsAlive(zero) {
+		t.Fatalf("IsAlive(zero id) = true")
+	}
+}

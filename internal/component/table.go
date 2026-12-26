@@ -56,7 +56,7 @@ func (t *Table) Len() int {
 }
 
 func (t *Table) Has(id id.ID) bool {
-	_, ok := t.colIndex[id]
+	_, ok := slices.BinarySearch(t.ids, id)
 	return ok
 }
 

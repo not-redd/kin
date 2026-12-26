@@ -13,6 +13,7 @@ func (*noCopy) Lock()   {}
 func (*noCopy) Unlock() {}
 
 type Column struct {
+	_ noCopy
 
 	// hot path
 	base       unsafe.Pointer
@@ -24,8 +25,6 @@ type Column struct {
 	id    id.ID
 	typ   reflect.Type
 	slice reflect.Value // []T
-
-	noCopy
 }
 
 func NewColumn(info Info) *Column {

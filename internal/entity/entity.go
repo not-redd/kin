@@ -1,6 +1,7 @@
 package entity
 
 import (
+	"github.com/not-redd/kin/internal/component"
 	"github.com/not-redd/kin/internal/id"
 )
 
@@ -14,6 +15,8 @@ const (
 type record struct {
 	generation uint32
 	alive      bool
+	table      *component.Table
+	row        int
 }
 
 // Index represents an entity index that manages entity records.
@@ -76,6 +79,7 @@ func (idx *Index) Destroy(e id.ID) bool {
 		r.generation = 0
 	}
 	idx.free = append(idx.free, e.Index())
+	r.table = nil
 	return true
 }
 
@@ -107,4 +111,24 @@ func (idx *Index) Get(e id.ID) (record, bool) {
 // note: this is not representative of the total capacity
 func (idx *Index) Len() int {
 	return len(idx.records) - len(idx.free) - reservedCount
+}
+
+// Location returns where e is stored. ok is false if e is not alive.
+func (idx *Index) Location(e id.ID) (table *component.Table, row int, ok bool) {
+	if !idx.IsAlive(e) {
+		return nil, 0, false
+	}
+	r := idx.records[e.Index()]
+	return r.table, r.row, true
+}
+
+// SetLocation records where e is stored. Panics if e is not alive.
+func (idx *Index) SetLocation(e id.ID, table *component.Table, row int) {
+	if !idx.IsAlive(e) {
+		panic("entity is not alive")
+	}
+
+	r := &idx.records[e.Index()]
+	r.table = table
+	r.row = row
 }

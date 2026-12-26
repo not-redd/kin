@@ -1,0 +1,113 @@
+package component
+
+import (
+	"reflect"
+	"unsafe"
+
+	"github.com/not-redd/kin/internal/id"
+)
+
+type Column struct {
+
+	// hot path
+	base       unsafe.Pointer
+	len        int // use how many
+	size       uintptr
+	needGcScan bool
+
+	// cold path
+	id    id.ID
+	typ   reflect.Type
+	slice reflect.Value // []T
+
+}
+
+func NewColumn(info Info) *Column {
+	if info.IsTag() {
+		panic("cannot create column for tag component, since it has no data")
+	}
+
+	return &Column{
+		size:       info.Size,
+		needGcScan: info.NeedGCScan,
+		id:         info.ID,
+		typ:        info.Type,
+	}
+}
+
+func (c *Column) Len() int {
+	return c.len
+}
+
+func (c *Column) Ptr(row int) unsafe.Pointer {
+
+	if row < 0 || row >= c.len {
+		panic("index out of range")
+	}
+
+	return unsafe.Add(c.base, c.size*uintptr(row))
+}
+
+func (c *Column) grow() {
+	newCap := 8
+	if c.slice.IsValid() {
+		newCap = c.slice.Cap() * 2
+	}
+	newSlice := reflect.MakeSlice(reflect.SliceOf(c.typ), newCap, newCap)
+	if c.slice.IsValid() {
+		reflect.Copy(newSlice, c.slice.Slice(0, c.len))
+	}
+	c.slice = newSlice
+	c.base = newSlice.UnsafePointer()
+}
+
+func (c *Column) AppendZero() int {
+	if !c.slice.IsValid() || c.len == c.slice.Cap() {
+		c.grow()
+	}
+	row := c.len
+	c.len++
+	return row
+}
+
+func (c *Column) clearElem(p unsafe.Pointer) {
+	if c.needGcScan {
+		val := reflect.NewAt(c.typ, p).Elem()
+		val.SetZero()
+	} else {
+		p := unsafe.Slice((*byte)(p), c.size)
+		for i := range p {
+			p[i] = 0
+		}
+	}
+}
+
+func (c *Column) copyElem(dst, src unsafe.Pointer) {
+
+	if c.needGcScan {
+		srcVal := reflect.NewAt(c.typ, src).Elem()
+		dstVal := reflect.NewAt(c.typ, dst).Elem()
+		dstVal.Set(srcVal)
+	} else {
+		dstSlice := unsafe.Slice((*byte)(dst), c.size)
+		copy(dstSlice, unsafe.Slice((*byte)(src), c.size))
+	}
+}
+
+// SwapRemove deletes row by moving the last row into its place.
+// Returns true if a row was moved.
+func (c *Column) SwapRemove(row int) bool {
+
+	// check row is valid
+	if row < 0 || row >= c.len {
+		panic("index out of range")
+	}
+
+	last := c.len - 1
+	if row != last {
+		c.copyElem(c.Ptr(row), c.Ptr(last))
+	}
+	c.clearElem(c.Ptr(last))
+	c.len--
+	return row != last
+}

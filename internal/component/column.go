@@ -83,7 +83,6 @@ func (c *Column) clearElem(p unsafe.Pointer) {
 }
 
 func (c *Column) copyElem(dst, src unsafe.Pointer) {
-
 	if c.needGcScan {
 		srcVal := reflect.NewAt(c.typ, src).Elem()
 		dstVal := reflect.NewAt(c.typ, dst).Elem()
@@ -110,4 +109,16 @@ func (c *Column) SwapRemove(row int) bool {
 	c.clearElem(c.Ptr(last))
 	c.len--
 	return row != last
+}
+
+func (c *Column) CopyRowTo(dst *Column, row int) int {
+	if row < 0 || row >= c.len {
+		panic("index out of range")
+	}
+	if c.id != dst.id {
+		panic("cannot copy between columns of different types")
+	}
+	dstRow := dst.AppendZero()
+	dst.copyElem(dst.Ptr(dstRow), c.Ptr(row))
+	return dstRow
 }

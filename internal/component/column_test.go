@@ -391,3 +391,122 @@ func TestSwapRemoveReleasesRemovedOnly(t *testing.T) {
 	}
 	runtime.KeepAlive(c)
 }
+
+type speed struct{ X, Y float64 } // same shape as position, different component
+
+// infoWithID registers T under a chosen entity index, so tests can build
+// columns for different components with different ids.
+func infoWithID[T any](t *testing.T, index uint32) Info {
+	t.Helper()
+	r := NewRegistry()
+	r.Add[T](id.NewEntity(0, index))
+	info, ok := r.LookupByType(reflect.TypeFor[T]())
+	if !ok {
+		t.Fatalf("setup: could not register %v", reflect.TypeFor[T]())
+	}
+	return info
+}
+
+func TestCopyRowToAppendsToDst(t *testing.T) {
+	info := infoFor[position](t)
+	src, dst := NewColumn(info), NewColumn(info)
+	fillPositions(src, 10, 20, 30)
+	fillPositions(dst, 99)
+
+	got := src.CopyRowTo(dst, 1)
+
+	if got != 1 {
+		t.Errorf("CopyRowTo returned row %d, want 1 (end of dst)", got)
+	}
+	if s, want := fmt.Sprint(xs(dst)), "[99 20]"; s != want {
+		t.Errorf("dst = %s, want %s", s, want)
+	}
+	if s, want := fmt.Sprint(xs(src)), "[10 20 30]"; s != want {
+		t.Errorf("src = %s, want %s (CopyRowTo must not change src)", s, want)
+	}
+}
+
+func TestCopyRowToWithPointers(t *testing.T) {
+	info := infoFor[named](t)
+	src, dst := NewColumn(info), NewColumn(info)
+	for _, s := range []string{"a", "b"} {
+		*(*named)(src.Ptr(src.AppendZero())) = named{Name: s}
+	}
+
+	row := src.CopyRowTo(dst, 1)
+	runtime.GC()
+
+	if got := (*named)(dst.Ptr(row)).Name; got != "b" {
+		t.Errorf("dst row %d = %q, want %q", row, got, "b")
+	}
+	if got := (*named)(src.Ptr(1)).Name; got != "b" {
+		t.Errorf("src row 1 = %q, want %q (CopyRowTo must not change src)", got, "b")
+	}
+}
+
+func TestCopyRowToIndependent(t *testing.T) {
+	info := infoFor[position](t)
+	src, dst := NewColumn(info), NewColumn(info)
+	fillPositions(src, 10)
+
+	row := src.CopyRowTo(dst, 0)
+	*(*position)(src.Ptr(0)) = position{-1, -1}
+
+	if got := *(*position)(dst.Ptr(row)); got != (position{10, 10}) {
+		t.Errorf("dst = %+v after changing src, want {10 10}", got)
+	}
+}
+
+// Copying many rows into an empty dst forces dst to grow several times.
+func TestCopyRowToGrowsDst(t *testing.T) {
+	info := infoFor[position](t)
+	src, dst := NewColumn(info), NewColumn(info)
+	const n = 100
+	for i := 0; i < n; i++ {
+		fillPositions(src, float64(i))
+	}
+
+	for i := 0; i < n; i++ {
+		if got := src.CopyRowTo(dst, i); got != i {
+			t.Fatalf("copy %d returned row %d, want %d", i, got, i)
+		}
+	}
+	for i := 0; i < n; i++ {
+		if got := (*position)(dst.Ptr(i)).X; got != float64(i) {
+			t.Fatalf("dst row %d = %v, want %v", i, got, float64(i))
+		}
+	}
+}
+
+func TestCopyRowToDifferentComponentPanics(t *testing.T) {
+	src := NewColumn(infoWithID[position](t, 1))
+	dst := NewColumn(infoWithID[speed](t, 2))
+	fillPositions(src, 10)
+
+	defer func() {
+		if recover() == nil {
+			t.Fatalf("CopyRowTo between different components did not panic")
+		}
+		if n := dst.Len(); n != 0 {
+			t.Errorf("dst.Len() = %d after the panic, want 0 (check before appending)", n)
+		}
+	}()
+	src.CopyRowTo(dst, 0)
+}
+
+// An invalid source row must panic without leaving an extra row in dst.
+func TestCopyRowToBadRowPanicsWithoutTouchingDst(t *testing.T) {
+	info := infoFor[position](t)
+	src, dst := NewColumn(info), NewColumn(info)
+	fillPositions(src, 10)
+
+	defer func() {
+		if recover() == nil {
+			t.Fatalf("CopyRowTo(dst, 5) with src.Len 1 did not panic")
+		}
+		if n := dst.Len(); n != 0 {
+			t.Errorf("dst.Len() = %d after the panic, want 0 (validate row before AppendZero)", n)
+		}
+	}()
+	src.CopyRowTo(dst, 5)
+}

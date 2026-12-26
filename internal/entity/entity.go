@@ -7,6 +7,7 @@ import (
 const (
 	LargestIndex      = 1<<id.IndexBits - 1
 	LargestGeneration = 1<<id.GenerationBits - 1
+	reservedCount     = 1
 )
 
 // record represents an entity record containing generation and alive status.
@@ -24,7 +25,11 @@ type Index struct {
 // NewIndex creates a new entity index.
 func NewIndex() *Index {
 	return &Index{
-		records: make([]record, 0),
+		// well, this is intentional, we reserve index 0 of the records,
+		// so first index will be ReservedIndex.
+		//
+		// and this can help us to test the table easily.
+		records: make([]record, reservedCount),
 		free:    make([]uint32, 0),
 	}
 }
@@ -101,5 +106,5 @@ func (idx *Index) Get(e id.ID) (record, bool) {
 //
 // note: this is not representative of the total capacity
 func (idx *Index) Len() int {
-	return len(idx.records) - len(idx.free)
+	return len(idx.records) - len(idx.free) - reservedCount
 }

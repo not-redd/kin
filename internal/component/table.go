@@ -19,14 +19,10 @@ func NewTable(ids []id.ID, infos []Info) *Table {
 		panic("ids and info must have the same length")
 	}
 
-	// checked id is sorted
-
-	pre := id.ID(0)
-	for _, id := range ids {
-		if pre >= id {
+	for i := 1; i < len(ids); i++ {
+		if ids[i-1] >= ids[i] {
 			panic("ids must be sorted in ascending order")
 		}
-		pre = id
 	}
 
 	t := Table{
@@ -71,7 +67,7 @@ func (t *Table) Column(id id.ID) *Column {
 	return nil
 }
 
-func (t *Table) AppendRow(id id.ID) int{
+func (t *Table) AppendRow(id id.ID) int {
 	row := len(t.entities)
 
 	t.entities = append(t.entities, id)

@@ -83,3 +83,54 @@ func (t *Table) AppendRow(id id.ID) int {
 func (t *Table) Entity(i int) id.ID {
 	return t.entities[i]
 }
+
+// move data to another table
+func (t *Table) MoveRowTo(dst *Table, row int) (dstRow int, movedEntity id.ID, moved bool) {
+	if t == dst {
+		panic("you shouldn't move to yourself, this is meaningless")
+	}
+
+	e := t.entities[row]
+	dstRow = len(dst.entities)
+
+	for i := range dst.columns {
+		dstCol := &dst.columns[i]
+		srcCol := t.Column(dstCol.id)
+		if srcCol != nil {
+			srcCol.CopyRowTo(dstCol, row)
+		} else {
+			dstCol.AppendZero()
+		}
+	}
+
+	dst.entities = append(dst.entities, e)
+
+	movedEntity, moved = t.RemoveRow(row)
+
+	return dstRow, movedEntity, moved
+}
+
+func (t *Table) RemoveRow(row int) (id.ID, bool) {
+	if row < 0 || row >= len(t.entities) {
+		panic("index out of range")
+	}
+
+	for i := range t.columns {
+		t.columns[i].SwapRemove(row)
+	}
+
+	// Swap Remove but for entities
+	last := len(t.entities) - 1
+
+	if row != last {
+		t.entities[row] = t.entities[last]
+	}
+
+	t.entities = t.entities[:last]
+
+	if row != last {
+		return t.entities[row], true
+	}
+
+	return 0, false
+}

@@ -22,11 +22,12 @@ type World struct {
 }
 
 func NewWorld() *World {
-	return &World{
-		index:      entity.NewIndex(),
-		registry:   component.NewRegistry(),
-		empty:      component.NewTable(make([]id.ID, 0), make([]component.Info, 0)),
+	w := &World{
+		index:    entity.NewIndex(),
+		registry: component.NewRegistry(),
 	}
+	w.empty = w.tableFor(nil)
+	return w
 }
 
 // Spawn creates a new entity in the world.
@@ -144,6 +145,8 @@ func (w *World) ComponentID[T any]() ID {
 	i, ok := w.registry.LookupByType(t)
 	if !ok {
 		c := w.index.Create()
+		row := w.empty.AppendRow(c)
+		w.index.SetLocation(c, w.empty, row)
 		ok := w.registry.Add[T](c)
 		if !ok {
 			panic("failed to register a new component")

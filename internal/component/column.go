@@ -122,3 +122,14 @@ func (c *Column) CopyRowTo(dst *Column, row int) int {
 	dst.copyElem(dst.Ptr(dstRow), c.Ptr(row))
 	return dstRow
 }
+
+// View returns the column as a []T for fast iteration.
+// Panics if T is not the column's component type.
+// Like Ptr, the slice is invalidated when the column grows.
+func (c *Column) View[T any]() []T {
+	// check type
+	if c.typ != reflect.TypeFor[T]() {
+		panic("View: column type does not match requested type")
+	}
+	return unsafe.Slice((*T)(c.base), c.len)
+}

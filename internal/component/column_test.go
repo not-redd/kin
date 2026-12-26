@@ -510,3 +510,141 @@ func TestCopyRowToBadRowPanicsWithoutTouchingDst(t *testing.T) {
 	}()
 	src.CopyRowTo(dst, 5)
 }
+
+func TestViewEmptyColumn(t *testing.T) {
+	c := NewColumn(infoFor[position](t))
+	v := c.View[position]()
+	if len(v) != 0 {
+		t.Fatalf("len(View) of empty column = %d, want 0", len(v))
+	}
+}
+
+func TestViewMatchesPtr(t *testing.T) {
+	c := NewColumn(infoFor[position](t))
+	fillPositions(c, 10, 20, 30)
+
+	v := c.View[position]()
+
+	if len(v) != c.Len() {
+		t.Fatalf("len(View) = %d, want Len() = %d", len(v), c.Len())
+	}
+	for i := range v {
+		if want := *(*position)(c.Ptr(i)); v[i] != want {
+			t.Errorf("View[%d] = %+v, want %+v", i, v[i], want)
+		}
+	}
+}
+
+// View is a window onto the column's memory, not a copy.
+func TestViewWritesAreVisible(t *testing.T) {
+	c := NewColumn(infoFor[position](t))
+	fillPositions(c, 10, 20)
+
+	v := c.View[position]()
+	for i := range v {
+		v[i].X += 1
+	}
+
+	if got := (*position)(c.Ptr(0)).X; got != 11 {
+		t.Errorf("row 0 X = %v after writing through View, want 11", got)
+	}
+	if got := (*position)(c.Ptr(1)).X; got != 21 {
+		t.Errorf("row 1 X = %v after writing through View, want 21", got)
+	}
+}
+
+func TestViewWithPointers(t *testing.T) {
+	c := NewColumn(infoFor[named](t))
+	for _, s := range []string{"a", "b", "c"} {
+		*(*named)(c.Ptr(c.AppendZero())) = named{Name: s}
+	}
+
+	v := c.View[named]()
+	v[1].Name = "changed" // typed write: the compiler adds the write barrier
+	runtime.GC()
+
+	got := []string{v[0].Name, (*named)(c.Ptr(1)).Name, v[2].Name}
+	if s, want := fmt.Sprint(got), "[a changed c]"; s != want {
+		t.Errorf("names = %s, want %s", s, want)
+	}
+}
+
+// After the column grows, a fresh View must see every row.
+func TestViewAfterGrow(t *testing.T) {
+	c := NewColumn(infoFor[position](t))
+	const n = 100
+	for i := 0; i < n; i++ {
+		fillPositions(c, float64(i))
+	}
+
+	v := c.View[position]()
+	if len(v) != n {
+		t.Fatalf("len(View) = %d, want %d", len(v), n)
+	}
+	for i := range v {
+		if v[i].X != float64(i) {
+			t.Fatalf("View[%d].X = %v, want %v", i, v[i].X, float64(i))
+		}
+	}
+}
+
+func TestViewWrongTypePanics(t *testing.T) {
+	c := NewColumn(infoFor[position](t))
+	fillPositions(c, 10)
+
+	defer func() {
+		if recover() == nil {
+			t.Fatalf("View[named] on a position column did not panic")
+		}
+	}()
+	c.View[named]()
+}
+
+// Same memory shape is still the wrong component.
+func TestViewSameShapeDifferentTypePanics(t *testing.T) {
+	c := NewColumn(infoFor[position](t))
+	fillPositions(c, 10)
+
+	defer func() {
+		if recover() == nil {
+			t.Fatalf("View[speed] on a position column did not panic")
+		}
+	}()
+	c.View[speed]()
+}
+
+// View's capacity must equal its length. A larger capacity would let
+// append write past the rows in use, into memory the column does not own.
+func TestViewCapEqualsLen(t *testing.T) {
+	c := NewColumn(infoFor[position](t))
+	for _, n := range []int{1, 3, 8, 9, 100} {
+		for c.Len() < n {
+			fillPositions(c, 0)
+		}
+		v := c.View[position]()
+		if len(v) != n || cap(v) != n {
+			t.Errorf("with %d rows: len=%d cap=%d, want len=cap=%d", n, len(v), cap(v), n)
+		}
+	}
+}
+
+// Appending to a View must not change the column.
+func TestViewAppendDoesNotTouchColumn(t *testing.T) {
+	c := NewColumn(infoFor[position](t))
+	fillPositions(c, 10, 20, 30)
+
+	v := c.View[position]()
+	_ = append(v, position{99, 99})
+
+	if n := c.Len(); n != 3 {
+		t.Errorf("Len() = %d after appending to a View, want 3", n)
+	}
+	if s, want := fmt.Sprint(xs(c)), "[10 20 30]"; s != want {
+		t.Errorf("column = %s after appending to a View, want %s", s, want)
+	}
+	// If the View's capacity were too large, the append above would have
+	// written {99 99} into the column's next free slot.
+	if got := *(*position)(c.Ptr(c.AppendZero())); got != (position{}) {
+		t.Errorf("next AppendZero = %+v, want zero value (append to View wrote into the column)", got)
+	}
+}

@@ -1,6 +1,7 @@
 package kin
 
 import (
+	"github.com/not-redd/kin/internal/component"
 	"github.com/not-redd/kin/internal/entity"
 	"github.com/not-redd/kin/internal/id"
 )
@@ -9,12 +10,14 @@ import (
 type ID = id.ID
 
 type World struct {
-	index *entity.Index
+	index    *entity.Index
+	registry *component.Registry
 }
 
 func NewWorld() *World {
 	return &World{
-		index: entity.NewIndex(),
+		index:    entity.NewIndex(),
+		registry: component.NewRegistry(),
 	}
 }
 
@@ -24,11 +27,15 @@ func (w *World) Spawn() id.ID {
 }
 
 // Destroy removes an entity from the world.
-func (w *World) Destroy(entity id.ID) bool {
+func (w *World) Destroy(entity ID) bool {
 	return w.index.Destroy(entity)
 }
 
 // IsAlive returns true if the entity exists and is alive.
-func (w *World) IsAlive(entity id.ID) bool {
+func (w *World) IsAlive(entity ID) bool {
 	return w.index.IsAlive(entity)
+}
+
+func (w *World) ComponentByID(id ID) (component.Info, bool) {
+	return w.registry.LookupByID(id)
 }

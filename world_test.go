@@ -20,7 +20,7 @@ func TestSpawnedEntityIsAlive(t *testing.T) {
 func TestSpawnReturnsUniqueEntities(t *testing.T) {
 	w := kin.NewWorld()
 	seen := make(map[kin.ID]bool)
-	for range 1000{
+	for range 1000 {
 		e := w.Spawn()
 		if seen[e] {
 			t.Fatalf("Spawn returned %#016x twice", uint64(e))

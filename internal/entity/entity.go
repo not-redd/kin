@@ -5,7 +5,7 @@ import (
 )
 
 const (
-	LargestIndex   = 1<<id.IndexBits - 1
+	LargestIndex      = 1<<id.IndexBits - 1
 	LargestGeneration = 1<<id.GenerationBits - 1
 )
 

@@ -24,8 +24,8 @@ func (w *World) Spawn() id.ID {
 }
 
 // Destroy removes an entity from the world.
-func (w *World) Destroy(entity id.ID) {
-	w.index.Destroy(entity)
+func (w *World) Destroy(entity id.ID) bool {
+	return w.index.Destroy(entity)
 }
 
 // IsAlive returns true if the entity exists and is alive.

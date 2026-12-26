@@ -17,8 +17,9 @@ func NewWorld() *World {
 
 // Spawn creates a new entity in the world.
 func (w *World) Spawn() id.ID {
-	return id.NewEntity(0, 2)
+	return w.index.Create()
 }
 
 func (w *World) Destroy(entity id.ID) {
+	w.index.Destroy(entity)
 }

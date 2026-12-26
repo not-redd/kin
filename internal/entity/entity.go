@@ -9,16 +9,19 @@ const (
 	LargestGeneration = 1<<id.GenerationBits - 1
 )
 
+// record represents an entity record containing generation and alive status.
 type record struct {
 	generation uint32
 	alive      bool
 }
 
+// Index represents an entity index that manages entity records.
 type Index struct {
 	records []record
 	free    []uint32
 }
 
+// NewIndex creates a new entity index.
 func NewIndex() *Index {
 	return &Index{
 		records: make([]record, 0),
@@ -26,6 +29,7 @@ func NewIndex() *Index {
 	}
 }
 
+// Create creates a new entity and returns its ID.
 func (idx *Index) Create() id.ID {
 	if len(idx.free) > 0 {
 		// Reuse a free index from the pool
@@ -41,6 +45,7 @@ func (idx *Index) Create() id.ID {
 	newIdx := uint32(len(idx.records))
 
 	if newIdx > LargestIndex {
+		// and this should be rare or even can't happen.
 		panic("max entities reached")
 	}
 
@@ -52,6 +57,8 @@ func (idx *Index) Create() id.ID {
 	return id.NewEntity(0, newIdx)
 }
 
+// Destroy removes an entity from the index, marking it as dead.
+// It returns false if the entity is already dead or invalid.
 func (idx *Index) Destroy(e id.ID) bool {
 	if !idx.IsAlive(e) {
 		return false
@@ -67,6 +74,8 @@ func (idx *Index) Destroy(e id.ID) bool {
 	return true
 }
 
+// IsAlive checks if an entity is currently alive.
+// It returns false if the entity is invalid or has been destroyed.
 func (idx *Index) IsAlive(e id.ID) bool {
 	if e.IsPair() || e.Index() >= uint32(len(idx.records)) {
 		return false
@@ -77,20 +86,18 @@ func (idx *Index) IsAlive(e id.ID) bool {
 	return e.Generation() == r.generation && r.alive
 }
 
+// Get retrieves a record by its entity ID.
+// It returns the record and true if the entity is alive, or false if invalid.
 func (idx *Index) Get(e id.ID) (record, bool) {
 	if !idx.IsAlive(e) {
 		return record{}, false
 	}
 
 	r := idx.records[e.Index()]
-	if e.Generation() != r.generation || !r.alive {
-		return record{}, false
-	}
-
 	return r, true
 }
 
-// return how many entities are currently alive
+// Len returns how many entities are currently alive
 //
 // note: this is not representative of the total capacity
 func (idx *Index) Len() int {

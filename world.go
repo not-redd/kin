@@ -23,10 +23,12 @@ func (w *World) Spawn() id.ID {
 	return w.index.Create()
 }
 
+// Destroy removes an entity from the world.
 func (w *World) Destroy(entity id.ID) {
 	w.index.Destroy(entity)
 }
 
+// IsAlive returns true if the entity exists and is alive.
 func (w *World) IsAlive(entity id.ID) bool {
 	return w.index.IsAlive(entity)
 }

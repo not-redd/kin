@@ -136,7 +136,7 @@ func TestSpawnDestroyChurn(t *testing.T) {
 	live = kept
 
 	// Spawn more; these reuse the destroyed slots.
-	for i := 0; i < 75; i++ {
+	for range 75 {
 		live = append(live, w.Spawn())
 	}
 

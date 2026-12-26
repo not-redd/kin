@@ -57,17 +57,17 @@ func (w *World) ComponentID[T any]() ID {
 }
 
 // convert ids into string
-func tableKey(ids []id.ID) string {
+func tableKey(ids []id.ID) []byte {
 	b := make([]byte, 0, len(ids)*8)
 	for _, id := range ids {
 		b = binary.LittleEndian.AppendUint64(b, uint64(id))
 	}
-	return string(b)
+	return b
 }
 
 func (w *World) tableFor(ids []id.ID) *component.Table {
 
-	key := tableKey(ids)
+	key := string(tableKey(ids))
 	if table, ok := w.tableByKey[key]; ok {
 		return table
 	}

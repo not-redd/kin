@@ -3,6 +3,7 @@ package entity
 import (
 	"testing"
 
+	"github.com/not-redd/kin/internal/component"
 	"github.com/not-redd/kin/internal/id"
 )
 
@@ -287,4 +288,66 @@ func TestRecycleNeverReturnsIndexZero(t *testing.T) {
 			t.Fatalf("recycled Create() returned index 0")
 		}
 	}
+}
+
+func TestLocationRoundTrip(t *testing.T) {
+	x := NewIndex()
+	e := x.Create()
+	tb := component.NewTable(nil, nil)
+
+	x.SetLocation(e, tb, 7)
+
+	gotTable, gotRow, ok := x.Location(e)
+	if !ok || gotTable != tb || gotRow != 7 {
+		t.Fatalf("Location = (%p, %d, %v), want (%p, 7, true)", gotTable, gotRow, ok, tb)
+	}
+}
+
+func TestNewEntityHasNoTable(t *testing.T) {
+	x := NewIndex()
+	e := x.Create()
+
+	if tb, _, ok := x.Location(e); !ok || tb != nil {
+		t.Fatalf("Location of a new entity = (%p, ok=%v), want (nil, true)", tb, ok)
+	}
+}
+
+func TestLocationOfDeadEntity(t *testing.T) {
+	x := NewIndex()
+	e := x.Create()
+	x.SetLocation(e, component.NewTable(nil, nil), 0)
+	x.Destroy(e)
+
+	if _, _, ok := x.Location(e); ok {
+		t.Errorf("Location(dead entity) ok = true, want false")
+	}
+	mustPanic(t, "SetLocation(dead entity)", func() {
+		x.SetLocation(e, component.NewTable(nil, nil), 0)
+	})
+}
+
+// A recycled slot must not inherit the dead entity's table.
+func TestRecycledEntityHasNoTable(t *testing.T) {
+	x := NewIndex()
+	old := x.Create()
+	x.SetLocation(old, component.NewTable(nil, nil), 3)
+	x.Destroy(old)
+
+	reused := x.Create()
+	if reused.IndexOrTarget() != old.IndexOrTarget() {
+		t.Fatalf("setup: slot was not recycled")
+	}
+	if tb, _, _ := x.Location(reused); tb != nil {
+		t.Fatalf("recycled entity starts in the dead entity's table %p, want nil", tb)
+	}
+}
+
+func mustPanic(t *testing.T, what string, f func()) {
+	t.Helper()
+	defer func() {
+		if recover() == nil {
+			t.Errorf("%s did not panic", what)
+		}
+	}()
+	f()
 }

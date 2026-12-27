@@ -27,6 +27,7 @@ func NewWorld() *World {
 	w := &World{
 		index:    entity.NewIndex(),
 		registry: component.NewRegistry(),
+		plans:    make(map[reflect.Type]*bundlePlan),
 	}
 	w.empty = w.tableFor(nil)
 	return w

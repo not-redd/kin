@@ -134,3 +134,7 @@ func (t *Table) RemoveRow(row int) (id.ID, bool) {
 
 	return 0, false
 }
+
+func (t *Table) Entities() []id.ID {
+	return t.entities
+}

@@ -170,12 +170,42 @@ func (q *Query[S]) Each() iter.Seq2[ID, S] {
 		q.refresh()
 		q.w.iterating++
 		defer func() { q.w.iterating-- }()
+
+		type cursor struct {
+			slot unsafe.Pointer
+			size uintptr
+		}
+
+		cursors := make([]cursor, 0, len(q.fields))
+
+		var s S
+		base := unsafe.Pointer(&s)
+
 		for i := range q.matches {
-			m := q.matches[i]
-			n := m.table.Len()
-			for row := range n {
-				if !yield(m.table.Entity(row), q.fill(&m, row)) {
+			m := &q.matches[i]
+
+			ents := m.table.Entities()
+			if len(ents) == 0 {
+				continue
+			}
+
+			cursors = cursors[:0]
+			for f, col := range m.cols {
+				if col == nil {
+					continue
+				}
+				slot := unsafe.Add(base, q.fields[f].offset)
+				*(*unsafe.Pointer)(slot) = col.Base()
+				cursors = append(cursors, cursor{slot, col.Size()})
+			}
+
+			for _, e := range ents {
+				if !yield(e, s) {
 					return
+				}
+				for _, c := range cursors {
+					p := (*unsafe.Pointer)(c.slot)
+					*p = unsafe.Add(*p, c.size)
 				}
 			}
 		}

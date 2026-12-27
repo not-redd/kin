@@ -142,3 +142,14 @@ func (c *Column) View[T any]() []T {
 func (c *Column) SetFrom(row int, src unsafe.Pointer) {
 	c.copyElem(c.Ptr(row), src)
 }
+
+// Base returns the address of row 0. Valid until the column grows.
+// For an empty column that has never allocated, it is nil.
+func (c *Column) Base() unsafe.Pointer {
+	return c.base
+}
+
+// Size returns the size in bytes of one element.
+func (c *Column) Size() uintptr {
+	return c.size
+}

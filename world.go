@@ -22,6 +22,8 @@ type World struct {
 	tableByKey map[string]*component.Table
 	plans      map[reflect.Type]*bundlePlan
 	iterating  int
+
+	commands *Command
 }
 
 func NewWorld() *World {
@@ -31,66 +33,31 @@ func NewWorld() *World {
 		plans:    make(map[reflect.Type]*bundlePlan),
 	}
 	w.empty = w.tableFor(nil)
+	w.commands = NewCommand(w)
 	return w
 }
 
-// Spawn creates a new entity in the world.
-func (w *World) Spawn() id.ID {
-	w.CheckNotIterating()
+// the internal spawn function creates a new entity without checking iteration state.
+func (w *World) spawn() id.ID {
 	e := w.index.Create()
 	row := w.empty.AppendRow(e)
 	w.index.SetLocation(e, w.empty, row)
 	return e
 }
 
-// Destroy removes an entity from the world.
-func (w *World) Destroy(entity ID) bool {
+// Spawn creates a new entity in the world.
+func (w *World) Spawn() id.ID {
 	w.CheckNotIterating()
-	table, row, ok := w.index.Location(entity)
-	if !ok {
-		return false
-	}
-	_, isComponent := w.registry.LookupByID(entity)
-	if isComponent {
-		return false
-	}
-	movedE, moved := table.RemoveRow(row)
-	if moved {
-		w.index.SetLocation(movedE, table, row)
-	}
-	return w.index.Destroy(entity)
+	return w.spawn()
+}
+
+// Destroy removes an entity from the world.
+func (w *World) Destroy(entity ID) {
+	w.commands.Destroy(entity)
 }
 
 func (w *World) Set[T any](e ID, v T) {
-	table, row, ok := w.index.Location(e)
-	if !ok {
-		panic("entity not found")
-	}
-
-	c := w.ComponentID[T]()
-
-	if !table.Has(c) {
-		w.CheckNotIterating()
-		ids := slices.Clone(table.IDs())
-		ids = append(ids, c)
-		slices.Sort(ids)
-
-		dst := w.tableFor(ids)
-		dstRow, movedE, moved := table.MoveRowTo(dst, row)
-		w.index.SetLocation(e, dst, dstRow)
-		if moved {
-			w.index.SetLocation(movedE, table, row)
-		}
-		table, row = dst, dstRow
-	}
-
-	col := table.Column(c)
-	// it is a tag
-	if col == nil {
-		return
-	}
-
-	*(*T)(col.Ptr(row)) = v
+	w.commands.Set(e, v)
 }
 
 // Get returns a pointer to e's T component, or nil if e doesn't have it.
@@ -120,27 +87,7 @@ func (w *World) Has[T any](e ID) bool {
 
 // Remove takes component T away from e. Does nothing if e doesn't have it.
 func (w *World) Remove[T any](e ID) {
-	c := w.ComponentID[T]()
-	table, row, ok := w.index.Location(e)
-
-	if !ok {
-		panic("e is not found")
-	}
-
-	if table.Has(c) {
-		w.CheckNotIterating()
-		ids := slices.Clone(table.IDs())
-		ids = slices.DeleteFunc(ids, func(id id.ID) bool { return id == c })
-		slices.Sort(ids)
-
-		dst := w.tableFor(ids)
-		dstRow, movedE, moved := table.MoveRowTo(dst, row)
-		w.index.SetLocation(e, dst, dstRow)
-		if moved {
-			w.index.SetLocation(movedE, table, row)
-		}
-	}
-
+	w.commands.Remove[T](e)
 }
 
 // IsAlive returns true if the entity exists and is alive.
@@ -349,4 +296,8 @@ func (w *World) addBundle(e ID, plan *bundlePlan, src unsafe.Pointer) {
 		}
 		col.SetFrom(row, unsafe.Add(src, f.offset))
 	}
+}
+
+func (w *World) Commands() *Command {
+	return w.commands
 }

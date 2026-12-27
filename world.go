@@ -212,8 +212,10 @@ func (w *World) planFor(bt reflect.Type) *bundlePlan {
 	}
 
 	data := make([]struct {
-		offset uintptr
-		id     ID
+		offset    uintptr
+		id        ID
+		fieldName string
+		fieldType reflect.Type
 	},
 		0,
 		bt.NumField(),
@@ -225,23 +227,36 @@ func (w *World) planFor(bt reflect.Type) *bundlePlan {
 		offset := field.Offset
 		c := w.componentIDOf(field.Type)
 		data = append(data, struct {
-			offset uintptr
-			id     ID
+			offset    uintptr
+			id        ID
+			fieldName string
+			fieldType reflect.Type
 		}{
-			offset: offset,
-			id:     c,
+			offset:    offset,
+			id:        c,
+			fieldName: field.Name,
+			fieldType: field.Type,
 		})
 		ids = append(ids, c)
 	}
 
 	// check id has duplicate or not.
-	seen := make(map[id.ID]struct{}, len(data))
+	seen := make(map[id.ID]struct {
+		fieldName string
+		fieldType reflect.Type
+	}, len(data))
 
 	for _, v := range data {
-		if _, ok = seen[v.id]; ok {
-			panic("duplicate field in your bundle")
+		if existing, ok := seen[v.id]; ok {
+			panic("kin: duplicate component ID in bundle: " + v.fieldName + " and " + existing.fieldName + " with type " + v.fieldType.String() + " in " + bt.Name())
 		}
-		seen[v.id] = struct{}{}
+		seen[v.id] = struct {
+			fieldName string
+			fieldType reflect.Type
+		}{
+			fieldName: v.fieldName,
+			fieldType: v.fieldType,
+		}
 	}
 
 	// this will ensure struct { A, B, C } will treat same as struct { C, B, A }

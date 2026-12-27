@@ -162,3 +162,34 @@ func TestAddRejectsDuplicates(t *testing.T) {
 		t.Errorf("id now maps to %v, want position", info.Type)
 	}
 }
+
+// AddType is the reflect.Type version of Add[T]: both must record the same Info.
+func TestAddTypeMatchesAdd(t *testing.T) {
+	a, b := NewRegistry(), NewRegistry()
+	c := id.NewEntity(0, 1)
+
+	if !a.Add[named](c) {
+		t.Fatalf("Add[named] returned false")
+	}
+	if !b.AddType(reflect.TypeFor[named](), c) {
+		t.Fatalf("AddType(named) returned false")
+	}
+
+	ia, _ := a.LookupByType(reflect.TypeFor[named]())
+	ib, _ := b.LookupByType(reflect.TypeFor[named]())
+	if ia != ib {
+		t.Errorf("Add[T] recorded %+v, AddType recorded %+v", ia, ib)
+	}
+}
+
+func TestAddTypeRejectsDuplicates(t *testing.T) {
+	r := NewRegistry()
+	r.AddType(reflect.TypeFor[position](), id.NewEntity(0, 1))
+
+	if r.AddType(reflect.TypeFor[position](), id.NewEntity(0, 2)) {
+		t.Errorf("AddType accepted the same type twice")
+	}
+	if r.AddType(reflect.TypeFor[named](), id.NewEntity(0, 1)) {
+		t.Errorf("AddType accepted the same id twice")
+	}
+}

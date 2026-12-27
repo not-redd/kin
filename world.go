@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"reflect"
 	"slices"
+	"unsafe"
 
 	"github.com/not-redd/kin/internal/component"
 	"github.com/not-redd/kin/internal/entity"
@@ -19,6 +20,7 @@ type World struct {
 	empty      *component.Table
 	tables     []*component.Table
 	tableByKey map[string]*component.Table
+	plans      map[reflect.Type]*bundlePlan
 }
 
 func NewWorld() *World {
@@ -195,4 +197,82 @@ func (w *World) componentIDOf(t reflect.Type) ID {
 
 func (w *World) ComponentID[T any]() ID {
 	return w.componentIDOf(reflect.TypeFor[T]()) // 變成一行
+}
+
+// planFor returns the plan for bundle type bt, building it the first time.
+func (w *World) planFor(bt reflect.Type) *bundlePlan {
+	value, ok := w.plans[bt]
+	if ok {
+		return value
+	}
+
+	if bt.Kind() != reflect.Struct {
+		panic("bundle struct must be a struct")
+	}
+
+	data := make([]struct {
+		offset uintptr
+		id     ID
+	},
+		0,
+		bt.NumField(),
+	)
+
+	ids := make([]id.ID, 0, len(data))
+
+	for field := range bt.Fields() {
+		offset := field.Offset
+		c := w.componentIDOf(field.Type)
+		data = append(data, struct {
+			offset uintptr
+			id     ID
+		}{
+			offset: offset,
+			id:     c,
+		})
+	}
+
+	// check id has duplicate or not.
+	seen := make(map[id.ID]struct{}, len(data))
+
+	for _, v := range data {
+		if _, ok = seen[v.id]; ok {
+			panic("duplicate field in your bundle")
+		}
+		seen[v.id] = struct{}{}
+	}
+
+	table := w.tableFor(ids)
+	fields := make([]fieldPlan, 0, len(data))
+
+	for _, data := range data {
+		col := table.Column(data.id)
+		// it is tag so we skip
+		if col == nil {
+			continue
+		} else {
+			fields = append(fields, fieldPlan{data.offset, col})
+		}
+	}
+
+	fieldPlan := &bundlePlan{
+		table:  table,
+		fields: fields,
+	}
+	w.plans[bt] = fieldPlan
+
+	return fieldPlan
+}
+
+func (w *World) SpawnBundle[T any](b T) ID {
+	plans := w.planFor(reflect.TypeFor[T]())
+	e := w.index.Create()
+	row := plans.table.AppendRow(e)
+
+	w.index.SetLocation(e, plans.table, row)
+	base := unsafe.Pointer(&b)
+	for _, fieldPlan := range plans.fields {
+		fieldPlan.col.SetFrom(row, unsafe.Add(base, fieldPlan.offset))
+	}
+	return e
 }

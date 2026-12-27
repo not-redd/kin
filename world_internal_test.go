@@ -1,6 +1,9 @@
 package kin
 
-import "testing"
+import (
+	"reflect"
+	"testing"
+)
 
 // These tests need to look at World internals (which table an entity is in),
 // so they live in package kin instead of kin_test.
@@ -45,5 +48,58 @@ func TestComponentEntityLivesInATable(t *testing.T) {
 	c := w.ComponentID[ipos]()
 	if table, _, ok := w.index.Location(c); !ok || table == nil {
 		t.Fatalf("component entity location = (%p, ok=%v), want a table", table, ok)
+	}
+}
+
+type ivel struct{ X, Y float64 }
+
+// Field order changes the Go type, but not the table the entity ends up in.
+func TestBundleFieldOrderSameTable(t *testing.T) {
+	w := NewWorld()
+	a := w.SpawnBundle(struct {
+		P ipos
+		V ivel
+	}{})
+	b := w.SpawnBundle(struct {
+		V ivel
+		P ipos
+	}{})
+
+	ta, _, _ := w.index.Location(a)
+	tb, _, _ := w.index.Location(b)
+	if ta != tb {
+		t.Fatalf("different field order put the entities in different tables")
+	}
+}
+
+// A bundle goes straight to its final table: no intermediate tables like Set
+// would create ({ipos} on the way to {ipos, ivel}).
+func TestBundleCreatesNoIntermediateTables(t *testing.T) {
+	w := NewWorld()
+	before := len(w.tables) // the empty table
+
+	w.SpawnBundle(struct {
+		P ipos
+		V ivel
+	}{})
+
+	if got := len(w.tables) - before; got != 1 {
+		t.Fatalf("SpawnBundle created %d tables, want exactly 1 (the final one)", got)
+	}
+}
+
+// The plan for a bundle type is built once and reused.
+func TestBundlePlanIsCached(t *testing.T) {
+	w := NewWorld()
+	type b struct{ P ipos }
+	w.SpawnBundle(b{})
+	w.SpawnBundle(b{})
+
+	if n := len(w.plans); n != 1 {
+		t.Errorf("len(plans) = %d after two spawns of the same bundle, want 1", n)
+	}
+	bt := reflect.TypeFor[b]()
+	if w.planFor(bt) != w.planFor(bt) {
+		t.Errorf("planFor returned a different plan on the second call")
 	}
 }

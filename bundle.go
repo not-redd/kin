@@ -1,0 +1,15 @@
+package kin
+
+import "github.com/not-redd/kin/internal/component"
+
+// fieldPlan says where one bundle field goes.
+type fieldPlan struct {
+	offset uintptr           // where the field starts inside the bundle struct
+	col    *component.Column // the column it is copied into (tags have no field plan)
+}
+
+// bundlePlan is everything Spawn needs for one bundle type, computed once.
+type bundlePlan struct {
+	table  *component.Table // the table every entity of this bundle goes into
+	fields []fieldPlan      // one per data field (tags skipped)
+}

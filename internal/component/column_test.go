@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"runtime"
 	"testing"
+	"unsafe"
 	"weak"
 
 	"github.com/not-redd/kin/internal/id"
@@ -646,5 +647,36 @@ func TestViewAppendDoesNotTouchColumn(t *testing.T) {
 	// written {99 99} into the column's next free slot.
 	if got := *(*position)(c.Ptr(c.AppendZero())); got != (position{}) {
 		t.Errorf("next AppendZero = %+v, want zero value (append to View wrote into the column)", got)
+	}
+}
+
+// SetFrom copies a value from memory outside the column into a row.
+func TestSetFromPlain(t *testing.T) {
+	c := NewColumn(infoFor[position](t))
+	row := c.AppendZero()
+	src := position{7, 8}
+
+	c.SetFrom(row, unsafe.Pointer(&src))
+
+	if got := *(*position)(c.Ptr(row)); got != src {
+		t.Errorf("row = %+v, want %+v", got, src)
+	}
+	src.X = 0 // the column must hold its own copy
+	if got := (*position)(c.Ptr(row)).X; got != 7 {
+		t.Errorf("row changed with the source: X = %v, want 7", got)
+	}
+}
+
+func TestSetFromWithPointers(t *testing.T) {
+	c := NewColumn(infoFor[named](t))
+	row := c.AppendZero()
+	src := named{Name: "hello"}
+
+	c.SetFrom(row, unsafe.Pointer(&src))
+	src = named{}
+	runtime.GC()
+
+	if got := (*named)(c.Ptr(row)).Name; got != "hello" {
+		t.Errorf("row name = %q after GC, want %q", got, "hello")
 	}
 }

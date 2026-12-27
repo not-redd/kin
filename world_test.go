@@ -445,3 +445,160 @@ func TestPointerComponentSurvivesMoves(t *testing.T) {
 		t.Errorf("name = %v after a move and GC, want &{hello}", got)
 	}
 }
+
+// --- bundle spawn --------------------------------------------------------------
+
+func TestSpawnBundleSetsComponents(t *testing.T) {
+	w := kin.NewWorld()
+	e := w.SpawnBundle(struct {
+		P position
+		V velocity
+	}{position{1, 2}, velocity{3, 4}})
+
+	if !w.IsAlive(e) {
+		t.Fatalf("bundle entity is not alive")
+	}
+	if got := w.Get[position](e); got == nil || *got != (position{1, 2}) {
+		t.Errorf("position = %v, want &{1 2}", got)
+	}
+	if got := w.Get[velocity](e); got == nil || *got != (velocity{3, 4}) {
+		t.Errorf("velocity = %v, want &{3 4}", got)
+	}
+}
+
+func TestSpawnBundleEmbeddedFields(t *testing.T) {
+	w := kin.NewWorld()
+	e := w.SpawnBundle(struct {
+		position
+		velocity
+	}{position{1, 2}, velocity{3, 4}})
+
+	if got := w.Get[position](e); got == nil || *got != (position{1, 2}) {
+		t.Errorf("position = %v, want &{1 2}", got)
+	}
+	if got := w.Get[velocity](e); got == nil || *got != (velocity{3, 4}) {
+		t.Errorf("velocity = %v, want &{3 4}", got)
+	}
+}
+
+type player struct {
+	Pos   position
+	Name  name
+	Enemy enemy // tag field: zero size, no data
+}
+
+func TestSpawnBundleNamedTypeWithTag(t *testing.T) {
+	w := kin.NewWorld()
+	e := w.SpawnBundle(player{Pos: position{1, 2}, Name: name{"hero"}})
+
+	if !w.Has[enemy](e) {
+		t.Errorf("Has[enemy] = false, the bundle had an enemy tag")
+	}
+	if got := w.Get[enemy](e); got != nil {
+		t.Errorf("Get[tag] = %v, want nil", got)
+	}
+	if got := w.Get[name](e); got == nil || got.S != "hero" {
+		t.Errorf("name = %v, want &{hero}", got)
+	}
+}
+
+func TestSpawnBundlePointerFieldSurvivesGC(t *testing.T) {
+	w := kin.NewWorld()
+	e := w.SpawnBundle(struct{ N name }{name{"hello"}})
+	runtime.GC()
+
+	if got := w.Get[name](e); got == nil || got.S != "hello" {
+		t.Errorf("name = %v after GC, want &{hello}", got)
+	}
+}
+
+// Many spawns of the same bundle: every entity must keep its own values.
+func TestSpawnBundleManyEntities(t *testing.T) {
+	w := kin.NewWorld()
+	type pv struct {
+		P position
+		V velocity
+	}
+	es := make([]kin.ID, 100)
+	for i := range es {
+		es[i] = w.SpawnBundle(pv{position{float64(i), 0}, velocity{0, float64(-i)}})
+	}
+	for i, e := range es {
+		p, v := w.Get[position](e), w.Get[velocity](e)
+		if p == nil || v == nil || p.X != float64(i) || v.Y != float64(-i) {
+			t.Fatalf("entity %d: position %v, velocity %v", i, p, v)
+		}
+	}
+}
+
+func TestSpawnBundleThenSetAndRemove(t *testing.T) {
+	w := kin.NewWorld()
+	e := w.SpawnBundle(struct{ P position }{position{1, 2}})
+
+	w.Set(e, velocity{3, 4})
+	w.Remove[position](e)
+
+	if w.Has[position](e) {
+		t.Errorf("Has[position] = true after Remove")
+	}
+	if got := w.Get[velocity](e); got == nil || *got != (velocity{3, 4}) {
+		t.Errorf("velocity = %v, want &{3 4}", got)
+	}
+}
+
+func TestSpawnBundleDestroyKeepsOthers(t *testing.T) {
+	w := kin.NewWorld()
+	type pb struct{ P position }
+	a := w.SpawnBundle(pb{position{1, 1}})
+	b := w.SpawnBundle(pb{position{2, 2}})
+
+	w.Destroy(a)
+
+	if w.IsAlive(a) {
+		t.Errorf("a still alive after Destroy")
+	}
+	if got := w.Get[position](b); got == nil || *got != (position{2, 2}) {
+		t.Errorf("b's position = %v after destroying a, want &{2 2}", got)
+	}
+}
+
+// A bundle entity and a Set-built entity with the same components must be
+// indistinguishable from outside.
+func TestSpawnBundleMatchesSet(t *testing.T) {
+	w := kin.NewWorld()
+	viaBundle := w.SpawnBundle(struct {
+		P position
+		V velocity
+	}{position{1, 2}, velocity{3, 4}})
+	viaSet := w.Spawn()
+	w.Set(viaSet, position{1, 2})
+	w.Set(viaSet, velocity{3, 4})
+
+	if *w.Get[position](viaBundle) != *w.Get[position](viaSet) ||
+		*w.Get[velocity](viaBundle) != *w.Get[velocity](viaSet) {
+		t.Errorf("bundle and Set entities differ")
+	}
+}
+
+func TestSpawnBundleDuplicateComponentPanics(t *testing.T) {
+	w := kin.NewWorld()
+	defer func() {
+		if recover() == nil {
+			t.Fatalf("bundle with the same component twice did not panic")
+		}
+	}()
+	w.SpawnBundle(struct {
+		A position
+		B position
+	}{})
+}
+
+func TestSpawnBundleNonStructPanics(t *testing.T) {
+	w := kin.NewWorld()
+	defer func() {
+		if recover() == nil {
+			t.Fatalf("SpawnBundle(int) did not panic")
+		}
+	}()
+	w.SpawnBundle(42)
+}

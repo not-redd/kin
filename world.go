@@ -244,6 +244,9 @@ func (w *World) planFor(bt reflect.Type) *bundlePlan {
 		seen[v.id] = struct{}{}
 	}
 
+	// this will ensure struct { A, B, C } will treat same as struct { C, B, A }
+	slices.Sort(ids)
+
 	table := w.tableFor(ids)
 	fields := make([]fieldPlan, 0, len(data))
 

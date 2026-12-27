@@ -983,3 +983,253 @@ func TestNestedEach(t *testing.T) {
 		t.Errorf("Spawn after both loops panicked")
 	}
 }
+
+// --- table query ---------------------------------------------------------------
+
+type moveCols struct {
+	Pos []position
+	Vel []velocity
+}
+
+type pvBundle struct {
+	P position
+	V velocity
+}
+
+type pvnBundle struct {
+	P position
+	V velocity
+	N name
+}
+
+// spawnMixed fills a world with matching entities spread over two tables
+// ({position, velocity} and {position, velocity, name}) plus non-matching ones.
+// Matching entities get position X = 0, 1, 2, ... in spawn order.
+func spawnMixed(w *kin.World) (matching []kin.ID) {
+	for range 3 {
+		matching = append(matching, w.SpawnBundle(pvBundle{position{float64(len(matching)), 0}, velocity{1, 1}}))
+	}
+	for range 2 {
+		matching = append(matching, w.SpawnBundle(pvnBundle{position{float64(len(matching)), 0}, velocity{1, 1}, name{"n"}}))
+	}
+	w.SpawnBundle(struct{ P position }{}) // no velocity
+	w.SpawnBundle(struct{ V velocity }{}) // no position
+	w.Spawn()
+	return matching
+}
+
+func TestTableQueryVisitsMatchingTables(t *testing.T) {
+	w := kin.NewWorld()
+	matching := spawnMixed(w)
+
+	tables, rows := 0, 0
+	for c := range kin.NewTableQuery[moveCols](w).Tables() {
+		tables++
+		rows += len(c.Pos)
+	}
+	if tables != 2 {
+		t.Errorf("visited %d tables, want 2", tables)
+	}
+	if rows != len(matching) {
+		t.Errorf("visited %d rows, want %d", rows, len(matching))
+	}
+}
+
+func TestTableQuerySlicesLineUp(t *testing.T) {
+	w := kin.NewWorld()
+	spawnMixed(w)
+
+	for c := range kin.NewTableQuery[moveCols](w).Tables() {
+		if len(c.Pos) == 0 {
+			t.Errorf("got an empty chunk")
+		}
+		if len(c.Pos) != len(c.Vel) {
+			t.Errorf("len(Pos) = %d, len(Vel) = %d: slices must line up", len(c.Pos), len(c.Vel))
+		}
+	}
+}
+
+func TestTableQueryValues(t *testing.T) {
+	w := kin.NewWorld()
+	matching := spawnMixed(w)
+
+	seen := map[float64]bool{}
+	for c := range kin.NewTableQuery[moveCols](w).Tables() {
+		for i := range c.Pos {
+			seen[c.Pos[i].X] = true
+			if c.Vel[i] != (velocity{1, 1}) {
+				t.Errorf("velocity = %v, want {1 1}", c.Vel[i])
+			}
+		}
+	}
+	for i := range matching {
+		if !seen[float64(i)] {
+			t.Errorf("position X = %d never appeared", i)
+		}
+	}
+}
+
+func TestTableQueryWritesBack(t *testing.T) {
+	w := kin.NewWorld()
+	matching := spawnMixed(w)
+
+	for c := range kin.NewTableQuery[moveCols](w).Tables() {
+		for i := range c.Pos {
+			c.Pos[i].Y += c.Vel[i].Y
+		}
+	}
+
+	for _, e := range matching {
+		if got := w.Get[position](e).Y; got != 1 {
+			t.Errorf("entity %#016x position Y = %v after writing through Tables, want 1", uint64(e), got)
+		}
+	}
+}
+
+// Same answer as Each: the two ways of iterating must agree.
+func TestTableQueryAgreesWithEach(t *testing.T) {
+	w := kin.NewWorld()
+	spawnMixed(w)
+
+	var viaTables, viaEach float64
+	for c := range kin.NewTableQuery[moveCols](w).Tables() {
+		for i := range c.Pos {
+			viaTables += c.Pos[i].X
+		}
+	}
+	for _, m := range kin.NewQuery[move](w).Each() {
+		viaEach += m.Pos.X
+	}
+	if viaTables != viaEach {
+		t.Errorf("sum via Tables = %v, via Each = %v", viaTables, viaEach)
+	}
+}
+
+// cap must equal len, or append would write into the column's memory.
+func TestTableQueryCapEqualsLen(t *testing.T) {
+	w := kin.NewWorld()
+	for i := 0; i < 5; i++ { // 5 rows in a column with capacity 8
+		w.SpawnBundle(pvBundle{})
+	}
+
+	for c := range kin.NewTableQuery[moveCols](w).Tables() {
+		if cap(c.Pos) != len(c.Pos) || cap(c.Vel) != len(c.Vel) {
+			t.Errorf("Pos len %d cap %d, Vel len %d cap %d: cap must equal len",
+				len(c.Pos), cap(c.Pos), len(c.Vel), cap(c.Vel))
+		}
+	}
+}
+
+func TestTableQuerySkipsEmptyTables(t *testing.T) {
+	w := kin.NewWorld()
+	e := w.SpawnBundle(pvBundle{})
+	w.Destroy(e) // the table still exists, but has no rows
+
+	for c := range kin.NewTableQuery[moveCols](w).Tables() {
+		t.Fatalf("got a chunk with %d rows from an empty table", len(c.Pos))
+	}
+}
+
+func TestTableQueryTagField(t *testing.T) {
+	w := kin.NewWorld()
+	w.SpawnBundle(struct {
+		P position
+		E enemy
+	}{})
+	w.SpawnBundle(struct{ P position }{})
+
+	type enemyCols struct {
+		Pos   []position
+		Enemy []enemy
+	}
+	rows := 0
+	for c := range kin.NewTableQuery[enemyCols](w).Tables() {
+		rows += len(c.Pos)
+		if c.Enemy != nil {
+			t.Errorf("tag slice = %v, want nil (tags carry no data)", c.Enemy)
+		}
+	}
+	if rows != 1 {
+		t.Errorf("visited %d rows, want 1 (only the enemy)", rows)
+	}
+}
+
+func TestTableQuerySeesTablesCreatedLater(t *testing.T) {
+	w := kin.NewWorld()
+	q := kin.NewTableQuery[moveCols](w)
+
+	w.SpawnBundle(pvnBundle{})
+
+	rows := 0
+	for c := range q.Tables() {
+		rows += len(c.Pos)
+	}
+	if rows != 1 {
+		t.Errorf("visited %d rows, want 1 (table created after the query)", rows)
+	}
+}
+
+func TestNewTableQueryBadSpecPanics(t *testing.T) {
+	w := kin.NewWorld()
+	cases := map[string]func(){
+		"not a struct":     func() { kin.NewTableQuery[int](w) },
+		"pointer field":    func() { kin.NewTableQuery[move](w) }, // Each-style spec
+		"value field":      func() { kin.NewTableQuery[struct{ Pos position }](w) },
+		"component itself": func() { kin.NewTableQuery[position](w) },
+		"no fields":        func() { kin.NewTableQuery[struct{}](w) },
+		"duplicate":        func() { kin.NewTableQuery[struct{ A, B []position }](w) },
+	}
+	for name, f := range cases {
+		t.Run(name, func(t *testing.T) {
+			if !panics(f) {
+				t.Errorf("NewTableQuery did not panic")
+			}
+		})
+	}
+}
+
+func TestStructuralChangeDuringTablesPanics(t *testing.T) {
+	w := kin.NewWorld()
+	e := w.SpawnBundle(pvBundle{})
+
+	for range kin.NewTableQuery[moveCols](w).Tables() {
+		if !panics(func() { w.Spawn() }) {
+			t.Errorf("Spawn during Tables did not panic")
+		}
+		if !panics(func() { w.Destroy(e) }) {
+			t.Errorf("Destroy during Tables did not panic")
+		}
+		if !panics(func() { w.Set(e, name{"x"}) }) {
+			t.Errorf("Set of a new component during Tables did not panic")
+		}
+		if panics(func() { w.Set(e, position{7, 7}) }) {
+			t.Errorf("Set of an existing component during Tables panicked")
+		}
+	}
+	if panics(func() { w.Spawn() }) {
+		t.Errorf("Spawn after the loop panicked: iteration lock not released")
+	}
+}
+
+func TestTablesBreakAndPanicReleaseLock(t *testing.T) {
+	w := kin.NewWorld()
+	w.SpawnBundle(pvBundle{})
+	w.SpawnBundle(pvnBundle{})
+	q := kin.NewTableQuery[moveCols](w)
+
+	for range q.Tables() {
+		break
+	}
+	if panics(func() { w.Spawn() }) {
+		t.Errorf("Spawn after break panicked")
+	}
+
+	panics(func() {
+		for range q.Tables() {
+			panic("boom")
+		}
+	})
+	if panics(func() { w.Spawn() }) {
+		t.Errorf("Spawn after a panicking loop panicked")
+	}
+}

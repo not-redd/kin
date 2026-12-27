@@ -43,18 +43,6 @@ type queryCore struct {
 // newQueryCore reads the fields of st and finds the matching tables.
 // Every field must be of the given kind (pointer or slice).
 func newQueryCore(w *World, st reflect.Type, kind fieldKind) queryCore {
-	// 把現在 NewQuery 裡的內容搬進來，只改「檢查欄位」那一步：
-	//
-	//   kind == pointerFields：f.Type.Kind() 必須是 reflect.Pointer
-	//   kind == sliceFields：  f.Type.Kind() 必須是 reflect.Slice
-	//   不符合 → panic，訊息說明要寫成 *T 或 []T
-	//
-	// 兩種情況，component 型別都是 f.Type.Elem()：
-	//   *Position 的 Elem() 是 Position
-	//   []Position 的 Elem() 也是 Position
-	//
-	// 最後呼叫 c.refresh()，回傳 c
-
 	if st.Kind() != reflect.Struct {
 		panic("kin: query type must be a struct")
 	}
@@ -64,9 +52,11 @@ func newQueryCore(w *World, st reflect.Type, kind fieldKind) queryCore {
 
 	fields := make([]queryField, 0, st.NumField())
 	for f := range st.Fields() {
-		f := f
-		if f.Type.Kind() != reflect.Pointer {
-			panic("kin: query field " + f.Name + " must be a pointer (*" + f.Type.Elem().Name() + ")")
+		if kind == pointerFields && f.Type.Kind() != reflect.Pointer {
+			panic("kin: query field " + f.Name + " must be a pointer (*" + f.Type.Name() + ")")
+		}
+		if kind == sliceFields && f.Type.Kind() != reflect.Slice {
+			panic("kin: query field " + f.Name + " must be a slice ([]" + f.Type.Name() + ")")
 		}
 		id := w.componentIDOf(f.Type.Elem())
 		fields = append(fields, queryField{f.Offset, id})
@@ -187,6 +177,64 @@ func (q *Query[S]) Each() iter.Seq2[ID, S] {
 				if !yield(m.table.Entity(row), q.fill(&m, row)) {
 					return
 				}
+			}
+		}
+	}
+}
+
+type TableQuery[c any] struct {
+	queryCore
+}
+
+// NewTableQuery builds a table query for the components named by the fields of C.
+func NewTableQuery[C any](w *World) *TableQuery[C] {
+	t := reflect.TypeFor[C]()
+	return &TableQuery[C]{
+		queryCore: newQueryCore(w, t, sliceFields),
+	}
+}
+
+type sliceHeader struct {
+	data unsafe.Pointer
+	len  int
+	cap  int
+}
+
+func (q *TableQuery[C]) fillTable(m *queryMatch) C {
+	var c C
+	base := unsafe.Pointer(&c)
+	n := m.table.Len()
+
+	for i := range m.cols {
+		if m.cols[i] == nil {
+			continue
+		}
+
+		h := (*sliceHeader)(unsafe.Add(base, q.fields[i].offset))
+		h.data = m.cols[i].Ptr(0)
+		h.len = n
+		h.cap = n
+	}
+	return c
+}
+
+// Tables iterates over the matching tables:
+//
+//	for c := range q.Tables() { ... }
+//
+// Empty tables are skipped. Structural changes panic while iterating.
+func (q *TableQuery[C]) Tables() iter.Seq[C] {
+	return func(yield func(C) bool) {
+		q.refresh()
+		q.w.iterating++
+		defer func() { q.w.iterating-- }()
+		for i := range q.matches {
+			m := &q.matches[i]
+			if m.table.Len() == 0 {
+				continue
+			}
+			if !yield(q.fillTable(m)) {
+				return
 			}
 		}
 	}

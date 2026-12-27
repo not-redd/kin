@@ -140,23 +140,6 @@ func (w *World) IsAlive(entity ID) bool {
 	return w.index.IsAlive(entity)
 }
 
-func (w *World) ComponentID[T any]() ID {
-	t := reflect.TypeFor[T]()
-	i, ok := w.registry.LookupByType(t)
-	if !ok {
-		c := w.index.Create()
-		row := w.empty.AppendRow(c)
-		w.index.SetLocation(c, w.empty, row)
-		ok := w.registry.Add[T](c)
-		if !ok {
-			panic("failed to register a new component")
-		}
-		return c
-	}
-
-	return i.ID
-}
-
 // convert ids into string
 func tableKey(ids []id.ID) []byte {
 	b := make([]byte, 0, len(ids)*8)
@@ -190,4 +173,26 @@ func (w *World) tableFor(ids []id.ID) *component.Table {
 	}
 	w.tableByKey[string(key)] = table
 	return table
+}
+
+// componentIDOf returns the component id for t, registering it on first use.
+func (w *World) componentIDOf(t reflect.Type) ID {
+
+	i, ok := w.registry.LookupByType(t)
+	if !ok {
+		c := w.index.Create()
+		row := w.empty.AppendRow(c)
+		w.index.SetLocation(c, w.empty, row)
+		ok := w.registry.AddType(t, c)
+		if !ok {
+			panic("failed to register a new component")
+		}
+		return c
+	}
+
+	return i.ID
+}
+
+func (w *World) ComponentID[T any]() ID {
+	return w.componentIDOf(reflect.TypeFor[T]()) // 變成一行
 }

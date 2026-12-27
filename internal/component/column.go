@@ -138,3 +138,7 @@ func (c *Column) View[T any]() []T {
 	}
 	return unsafe.Slice((*T)(c.base), c.len)
 }
+
+func (c *Column) SetFrom(row int, src unsafe.Pointer) {
+	c.copyElem(c.Ptr(row), src)
+}

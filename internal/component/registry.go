@@ -74,16 +74,16 @@ func CheckNeedGCScan(t reflect.Type) bool {
 	}
 }
 
-func (r *Registry) Add[T any](id id.ID) bool {
+// AddType registers t as component c. Returns false if t or c is already registered.
+func (r *Registry) AddType(t reflect.Type, id id.ID) bool {
 
 	if _, ok := r.byID[id]; ok {
 		return false
 	}
-	if _, ok := r.byType[reflect.TypeFor[T]()]; ok {
+	if _, ok := r.byType[t]; ok {
 		return false
 	}
 
-	t := reflect.TypeFor[T]()
 	info := Info{
 		ID:         id,
 		Type:       t,
@@ -94,4 +94,9 @@ func (r *Registry) Add[T any](id id.ID) bool {
 	r.byType[t] = info
 	r.byID[id] = info
 	return true
+}
+
+// Add registers T as component c.
+func (r *Registry) Add[T any](c id.ID) bool {
+	return r.AddType(reflect.TypeFor[T](), c) // 變成一行，交給 AddType
 }

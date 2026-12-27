@@ -276,12 +276,13 @@ func (w *World) planFor(bt reflect.Type) *bundlePlan {
 		if col == nil {
 			continue
 		}
-		fields = append(fields, fieldPlan{data.offset, col})
+		fields = append(fields, fieldPlan{data.offset, col, data.id})
 	}
 
 	fieldPlan := &bundlePlan{
 		table:  table,
 		fields: fields,
+		ids:    ids,
 	}
 	w.plans[bt] = fieldPlan
 
@@ -305,5 +306,47 @@ func (w *World) SpawnBundle[T any](b T) ID {
 func (w *World) CheckNotIterating() {
 	if w.iterating > 0 {
 		panic("cannot modify world while iterating")
+	}
+}
+
+// addBundle gives the existing entity e every component of the bundle at src.
+// src points to a value of the plan's bundle type. Does nothing if e is dead.
+// Components e already has keep their table column and are overwritten.
+func (w *World) addBundle(e ID, plan *bundlePlan, src unsafe.Pointer) {
+	table, row, ok := w.index.Location(e)
+	if !ok {
+		return
+	}
+
+	var dst *component.Table
+	if table == w.empty {
+		dst = plan.table
+	} else {
+		mergedIDs := append(table.IDs(), plan.ids...)
+		slices.Sort(mergedIDs)
+		mergedIDs = slices.Compact(mergedIDs)
+		dst = w.tableFor(mergedIDs)
+	}
+
+	if dst != table {
+		dstRow, movedE, moved := table.MoveRowTo(dst, row)
+		w.index.SetLocation(e, dst, dstRow)
+		if moved {
+			w.index.SetLocation(movedE, table, row)
+		}
+		row = dstRow
+	}
+
+	for _, f := range plan.fields {
+		var col *component.Column
+		if dst == plan.table {
+			col = f.col
+		} else {
+			col = dst.Column(f.id)
+		}
+		if col == nil {
+			continue
+		}
+		col.SetFrom(row, unsafe.Add(src, f.offset))
 	}
 }

@@ -3,6 +3,7 @@ package kin_test
 import (
 	"runtime"
 	"testing"
+	"weak"
 
 	"github.com/not-redd/kin"
 )
@@ -1231,5 +1232,438 @@ func TestTablesBreakAndPanicReleaseLock(t *testing.T) {
 	})
 	if panics(func() { w.Spawn() }) {
 		t.Errorf("Spawn after a panicking loop panicked")
+	}
+}
+
+// --- commands ------------------------------------------------------------------
+
+func TestCommandsWaitForApply(t *testing.T) {
+	w := kin.NewWorld()
+	a, b := w.Spawn(), w.Spawn()
+	cmds := w.Commands()
+
+	cmds.Destroy(a)
+	cmds.Set(b, position{1, 2})
+
+	if !w.IsAlive(a) {
+		t.Errorf("Destroy took effect before Apply")
+	}
+	if w.Has[position](b) {
+		t.Errorf("Set took effect before Apply")
+	}
+
+	cmds.Apply()
+
+	if w.IsAlive(a) {
+		t.Errorf("a still alive after Apply")
+	}
+	if got := w.Get[position](b); got == nil || *got != (position{1, 2}) {
+		t.Errorf("b's position = %v after Apply, want &{1 2}", got)
+	}
+}
+
+// The main use: structural changes recorded inside a query loop.
+func TestCommandsDuringEach(t *testing.T) {
+	w := kin.NewWorld()
+	type hp struct{ HP int }
+	type withHP struct{ H *hp }
+	dead1 := w.SpawnBundle(struct{ H hp }{hp{0}})
+	alive := w.SpawnBundle(struct{ H hp }{hp{5}})
+	dead2 := w.SpawnBundle(struct{ H hp }{hp{-3}})
+
+	cmds := w.Commands()
+	for e, m := range kin.NewQuery[withHP](w).Each() {
+		if m.H.HP <= 0 {
+			if panics(func() { cmds.Destroy(e) }) {
+				t.Fatalf("recording Destroy during Each panicked")
+			}
+		}
+	}
+	cmds.Apply()
+
+	if w.IsAlive(dead1) || w.IsAlive(dead2) {
+		t.Errorf("dead entities survived Apply")
+	}
+	if !w.IsAlive(alive) {
+		t.Errorf("the healthy entity was destroyed")
+	}
+}
+
+func TestCommandsRunInOrder(t *testing.T) {
+	w := kin.NewWorld()
+	a, b, c := w.Spawn(), w.Spawn(), w.Spawn()
+	cmds := w.Commands()
+
+	cmds.Set(a, position{1, 1})
+	cmds.Set(a, position{2, 2}) // last write wins
+
+	cmds.Set(b, position{1, 1})
+	cmds.Remove[position](b) // set, then removed
+
+	cmds.Remove[position](c) // removing what isn't there yet: no-op
+	cmds.Set(c, position{3, 3})
+
+	cmds.Apply()
+
+	if got := w.Get[position](a); got == nil || *got != (position{2, 2}) {
+		t.Errorf("a: position = %v, want &{2 2}", got)
+	}
+	if w.Has[position](b) {
+		t.Errorf("b: still has position after Set then Remove")
+	}
+	if got := w.Get[position](c); got == nil || *got != (position{3, 3}) {
+		t.Errorf("c: position = %v, want &{3 3}", got)
+	}
+}
+
+// A command for an entity that is dead by the time it runs is skipped.
+func TestCommandsSkipDeadEntities(t *testing.T) {
+	w := kin.NewWorld()
+	a, b := w.Spawn(), w.Spawn()
+	cmds := w.Commands()
+
+	cmds.Destroy(a)
+	cmds.Set(a, position{1, 1}) // a is gone by now
+	cmds.Remove[position](a)
+
+	cmds.Set(b, position{2, 2})
+	w.Destroy(b) // destroyed directly, before Apply
+
+	if panics(cmds.Apply) {
+		t.Fatalf("Apply panicked on commands for dead entities")
+	}
+	if w.IsAlive(a) || w.IsAlive(b) {
+		t.Errorf("a or b came back to life")
+	}
+}
+
+func TestCommandsSpawnDuringEach(t *testing.T) {
+	w := kin.NewWorld()
+	w.SpawnBundle(struct {
+		P position
+		V velocity
+	}{})
+	cmds := w.Commands()
+
+	var spawned kin.ID
+	for range kin.NewQuery[move](w).Each() {
+		if panics(func() { spawned = cmds.Spawn() }) {
+			t.Fatalf("cmds.Spawn during Each panicked")
+		}
+		cmds.Set(spawned, name{"child"})
+	}
+
+	if !w.IsAlive(spawned) {
+		t.Errorf("entity from cmds.Spawn is not alive right away")
+	}
+	cmds.Apply()
+	if got := w.Get[name](spawned); got == nil || got.S != "child" {
+		t.Errorf("spawned entity's name = %v after Apply, want &{child}", got)
+	}
+}
+
+func TestCommandsSpawnIDsAreUnique(t *testing.T) {
+	w := kin.NewWorld()
+	cmds := w.Commands()
+	seen := map[kin.ID]bool{w.Spawn(): true}
+	for i := 0; i < 50; i++ {
+		e := cmds.Spawn()
+		if seen[e] {
+			t.Fatalf("cmds.Spawn returned %#016x twice", uint64(e))
+		}
+		seen[e] = true
+	}
+}
+
+func TestCommandsLenAndReuse(t *testing.T) {
+	w := kin.NewWorld()
+	e := w.Spawn()
+	cmds := w.Commands()
+
+	if cmds.Len() != 0 {
+		t.Fatalf("new buffer has Len %d", cmds.Len())
+	}
+	cmds.Set(e, position{1, 1})
+	cmds.Set(e, velocity{1, 1})
+	if cmds.Len() != 2 {
+		t.Errorf("Len = %d after recording 2 commands, want 2", cmds.Len())
+	}
+
+	cmds.Apply()
+	if cmds.Len() != 0 {
+		t.Errorf("Len = %d after Apply, want 0", cmds.Len())
+	}
+
+	// The buffer is reusable, and already-applied commands don't run again.
+	cmds.Remove[velocity](e)
+	cmds.Apply()
+	if w.Has[velocity](e) {
+		t.Errorf("second round: velocity not removed")
+	}
+	if !w.Has[position](e) {
+		t.Errorf("second round: position lost (first round ran again?)")
+	}
+}
+
+func TestCommandsApplyEmpty(t *testing.T) {
+	w := kin.NewWorld()
+	if panics(w.Commands().Apply) {
+		t.Errorf("Apply on an empty buffer panicked")
+	}
+}
+
+func TestCommandsApplyDuringEachPanics(t *testing.T) {
+	w := kin.NewWorld()
+	e := w.SpawnBundle(struct {
+		P position
+		V velocity
+	}{})
+	cmds := w.Commands()
+
+	for range kin.NewQuery[move](w).Each() {
+		cmds.Destroy(e)
+		if !panics(cmds.Apply) {
+			t.Errorf("Apply during Each did not panic")
+		}
+	}
+	cmds.Apply() // fine after the loop
+	if w.IsAlive(e) {
+		t.Errorf("e alive after the post-loop Apply")
+	}
+}
+
+// Recording a command must not lift the rule for direct changes.
+func TestDirectDestroyDuringEachStillPanics(t *testing.T) {
+	w := kin.NewWorld()
+	e := w.SpawnBundle(struct {
+		P position
+		V velocity
+	}{})
+	_ = w.Commands()
+
+	for range kin.NewQuery[move](w).Each() {
+		if !panics(func() { w.Destroy(e) }) {
+			t.Errorf("w.Destroy during Each did not panic")
+		}
+	}
+}
+
+type heavy struct{ P *[64]byte }
+
+// After Apply, the buffer must not keep recorded values alive.
+func TestCommandsApplyReleasesValues(t *testing.T) {
+	w := kin.NewWorld()
+	e := w.Spawn()
+	cmds := w.Commands()
+
+	obj := new([64]byte)
+	wp := weak.Make(obj)
+	cmds.Set(e, heavy{P: obj})
+	obj = nil
+	w.Destroy(e) // the Set will be skipped: only the buffer still holds obj
+
+	cmds.Apply()
+	runtime.GC()
+
+	if wp.Value() != nil {
+		t.Errorf("value from an applied command is still alive (buffer kept the closure)")
+	}
+	runtime.KeepAlive(cmds)
+}
+
+// --- commands: SpawnBundle -----------------------------------------------------
+
+func TestCommandsSpawnBundleWaitsForApply(t *testing.T) {
+	w := kin.NewWorld()
+	cmds := w.Commands()
+
+	e := cmds.SpawnBundle(pvBundle{position{1, 2}, velocity{3, 4}})
+
+	if !w.IsAlive(e) {
+		t.Fatalf("entity from cmds.SpawnBundle is not alive right away")
+	}
+	if w.Has[position](e) || w.Has[velocity](e) {
+		t.Errorf("components were added before Apply")
+	}
+
+	cmds.Apply()
+
+	if got := w.Get[position](e); got == nil || *got != (position{1, 2}) {
+		t.Errorf("position = %v after Apply, want &{1 2}", got)
+	}
+	if got := w.Get[velocity](e); got == nil || *got != (velocity{3, 4}) {
+		t.Errorf("velocity = %v after Apply, want &{3 4}", got)
+	}
+}
+
+// Spawning into the very table being iterated must be deferred: the loop must
+// neither crash nor see the new entities.
+func TestCommandsSpawnBundleDuringEachOfSameTable(t *testing.T) {
+	w := kin.NewWorld()
+	for i := 0; i < 3; i++ {
+		w.SpawnBundle(pvBundle{})
+	}
+	q := kin.NewQuery[move](w)
+	cmds := w.Commands()
+
+	visits := 0
+	for range q.Each() {
+		visits++
+		if panics(func() { cmds.SpawnBundle(pvBundle{position{9, 9}, velocity{}}) }) {
+			t.Fatalf("cmds.SpawnBundle during Each panicked")
+		}
+	}
+	if visits != 3 {
+		t.Errorf("loop visited %d entities, want 3 (new ones must not appear mid-loop)", visits)
+	}
+
+	cmds.Apply()
+	total := 0
+	for range q.Each() {
+		total++
+	}
+	if total != 6 {
+		t.Errorf("%d matching entities after Apply, want 6", total)
+	}
+}
+
+func TestCommandsSpawnBundleDuringTables(t *testing.T) {
+	w := kin.NewWorld()
+	w.SpawnBundle(pvBundle{})
+	cmds := w.Commands()
+
+	for range kin.NewTableQuery[moveCols](w).Tables() {
+		if panics(func() { cmds.SpawnBundle(pvBundle{}) }) {
+			t.Fatalf("cmds.SpawnBundle during Tables panicked")
+		}
+	}
+	cmds.Apply()
+}
+
+// The bundle is copied when recorded.
+func TestCommandsSpawnBundleCopiesValue(t *testing.T) {
+	w := kin.NewWorld()
+	cmds := w.Commands()
+
+	b := pvBundle{position{1, 1}, velocity{}}
+	e := cmds.SpawnBundle(b)
+	b.P = position{99, 99}
+
+	cmds.Apply()
+	if got := w.Get[position](e); got == nil || *got != (position{1, 1}) {
+		t.Errorf("position = %v, want &{1 1} (the value at record time)", got)
+	}
+}
+
+func TestCommandsSpawnBundlePointerFieldSurvivesGC(t *testing.T) {
+	w := kin.NewWorld()
+	cmds := w.Commands()
+
+	e := cmds.SpawnBundle(struct{ N name }{name{"hello"}})
+	runtime.GC() // the value only lives in the buffer now
+	cmds.Apply()
+	runtime.GC()
+
+	if got := w.Get[name](e); got == nil || got.S != "hello" {
+		t.Errorf("name = %v, want &{hello}", got)
+	}
+}
+
+func TestCommandsSpawnBundleWithTag(t *testing.T) {
+	w := kin.NewWorld()
+	cmds := w.Commands()
+
+	e := cmds.SpawnBundle(player{Pos: position{1, 2}, Name: name{"hero"}})
+	cmds.Apply()
+
+	if !w.Has[enemy](e) {
+		t.Errorf("tag from the bundle is missing")
+	}
+	if got := w.Get[name](e); got == nil || got.S != "hero" {
+		t.Errorf("name = %v, want &{hero}", got)
+	}
+}
+
+func TestCommandsSpawnBundleDestroyedBeforeApply(t *testing.T) {
+	w := kin.NewWorld()
+	cmds := w.Commands()
+
+	e := cmds.SpawnBundle(pvBundle{})
+	w.Destroy(e)
+
+	if panics(cmds.Apply) {
+		t.Fatalf("Apply panicked for a bundle whose entity was destroyed")
+	}
+	if w.IsAlive(e) {
+		t.Errorf("destroyed entity came back")
+	}
+}
+
+// If the entity gained other components before Apply, the bundle is added on
+// top: it ends up with both.
+func TestCommandsSpawnBundleKeepsComponentsAddedBeforeApply(t *testing.T) {
+	w := kin.NewWorld()
+	cmds := w.Commands()
+
+	e := cmds.SpawnBundle(pvBundle{position{1, 2}, velocity{3, 4}})
+	w.Set(e, name{"early"}) // directly, before Apply
+
+	cmds.Apply()
+
+	if got := w.Get[name](e); got == nil || got.S != "early" {
+		t.Errorf("name = %v, want &{early} (component added before Apply was lost)", got)
+	}
+	if got := w.Get[position](e); got == nil || *got != (position{1, 2}) {
+		t.Errorf("position = %v, want &{1 2}", got)
+	}
+	if got := w.Get[velocity](e); got == nil || *got != (velocity{3, 4}) {
+		t.Errorf("velocity = %v, want &{3 4}", got)
+	}
+}
+
+// Commands recorded after SpawnBundle see the bundle's components.
+func TestCommandsSpawnBundleThenSet(t *testing.T) {
+	w := kin.NewWorld()
+	cmds := w.Commands()
+
+	e := cmds.SpawnBundle(pvBundle{position{1, 1}, velocity{}})
+	cmds.Set(e, position{5, 5}) // overwrites the bundle's position
+	cmds.Remove[velocity](e)    // removes the bundle's velocity
+
+	cmds.Apply()
+
+	if got := w.Get[position](e); got == nil || *got != (position{5, 5}) {
+		t.Errorf("position = %v, want &{5 5}", got)
+	}
+	if w.Has[velocity](e) {
+		t.Errorf("velocity still there after Remove")
+	}
+}
+
+// A bad bundle is reported when recorded, not later inside Apply.
+func TestCommandsSpawnBundleBadBundlePanicsNow(t *testing.T) {
+	w := kin.NewWorld()
+	cmds := w.Commands()
+
+	if !panics(func() {
+		cmds.SpawnBundle(struct{ A, B position }{})
+	}) {
+		t.Errorf("recording a bundle with a duplicate component did not panic")
+	}
+	if !panics(func() { cmds.SpawnBundle(42) }) {
+		t.Errorf("recording a non-struct bundle did not panic")
+	}
+	if cmds.Len() != 0 {
+		t.Errorf("Len = %d after the panics, want 0 (nothing should be recorded)", cmds.Len())
+	}
+}
+
+func TestCommandsSpawnBundleCountsAsOneCommand(t *testing.T) {
+	w := kin.NewWorld()
+	cmds := w.Commands()
+	cmds.SpawnBundle(pvBundle{})
+	cmds.SpawnBundle(pvBundle{})
+	if cmds.Len() != 2 {
+		t.Errorf("Len = %d after two SpawnBundle, want 2", cmds.Len())
 	}
 }

@@ -51,9 +51,62 @@ func (w *World) Spawn() id.ID {
 	return w.spawn()
 }
 
+func (w *World) destroyNow(e ID) bool {
+	table, row, ok := w.index.Location(e)
+	if !ok {
+		return false
+	}
+	_, isComponent := w.registry.LookupByID(e)
+	if isComponent {
+		return false
+	}
+	movedE, moved := table.RemoveRow(row)
+	if moved {
+		w.index.SetLocation(movedE, table, row)
+	}
+	return w.index.Destroy(e)
+}
+
 // Destroy removes an entity from the world.
 func (w *World) Destroy(entity ID) {
 	w.commands.Destroy(entity)
+}
+
+func (w *World) setNow[T any](e ID, v T) {
+
+	table, row, ok := w.index.Location(e)
+	if !ok {
+		return
+	}
+
+	if !w.index.IsAlive(e) {
+		return
+	}
+
+	c := w.ComponentID[T]()
+
+	if !table.Has(c) {
+		w.CheckNotIterating()
+		ids := slices.Clone(table.IDs())
+		ids = append(ids, c)
+		slices.Sort(ids)
+
+		dst := w.tableFor(ids)
+		dstRow, movedE, moved := table.MoveRowTo(dst, row)
+		w.index.SetLocation(e, dst, dstRow)
+		if moved {
+			w.index.SetLocation(movedE, table, row)
+		}
+		table, row = dst, dstRow
+	}
+
+	col := table.Column(c)
+	// it is a tag
+	if col == nil {
+		return
+	}
+
+	*(*T)(col.Ptr(row)) = v
 }
 
 func (w *World) Set[T any](e ID, v T) {
@@ -83,6 +136,34 @@ func (w *World) Has[T any](e ID) bool {
 		return false
 	}
 	return table.Has(c)
+}
+
+func (w *World) removeNow[T any](e ID) {
+
+	c := w.ComponentID[T]()
+	table, row, ok := w.index.Location(e)
+
+	if !ok {
+		return
+	}
+
+	// setLocation need to guarantee entity is alive
+	if !w.index.IsAlive(e) {
+		return
+	}
+
+	if table.Has(c) {
+		ids := slices.Clone(table.IDs())
+		ids = slices.DeleteFunc(ids, func(id id.ID) bool { return id == c })
+		slices.Sort(ids)
+
+		dst := w.tableFor(ids)
+		dstRow, movedE, moved := table.MoveRowTo(dst, row)
+		w.index.SetLocation(e, dst, dstRow)
+		if moved {
+			w.index.SetLocation(movedE, table, row)
+		}
+	}
 }
 
 // Remove takes component T away from e. Does nothing if e doesn't have it.

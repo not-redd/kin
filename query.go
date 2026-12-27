@@ -21,39 +21,46 @@ type queryMatch struct {
 	cols  []*component.Column // cols[i] is the column for fields[i]; nil for tags
 }
 
-// Query finds every entity that has all components named by the fields of S.
-// Every field of S must be a pointer to a component type, e.g.
-//
-//	struct{ Pos *Position; Vel *Velocity }
-//
-// Build it once with NewQuery and reuse it.
-type Query[S any] struct {
+// fieldKind says what every field of a query struct must be.
+type fieldKind int
+
+const (
+	pointerFields fieldKind = iota // Query:      struct{ Pos *Position }
+	sliceFields                    // TableQuery: struct{ Pos []Position }
+)
+
+// queryCore is everything both query kinds share: which components,
+// and which tables match.
+type queryCore struct {
 	w       *World
 	fields  []queryField
-	ids     []ID                     // the query's component ids, sorted (for matching)
-	matches []queryMatch             // matching tables, in the order Each visits them
-	byTable map[*component.Table]int // table → index into matches, for Get
-	seen    int                      // how many of w.tables have been checked so far
+	ids     []ID
+	matches []queryMatch
+	byTable map[*component.Table]int
+	seen    int
 }
 
-// NewQuery builds a query for the components named by the fields of S.
-func NewQuery[S any](w *World) *Query[S] {
-	// 1. st := reflect.TypeFor[S]()
-	//    st.Kind() != reflect.Struct → panic（要包成 struct）
-	//    st.NumField() == 0 → panic（至少要有一個 component）
-	st := reflect.TypeFor[S]()
+// newQueryCore reads the fields of st and finds the matching tables.
+// Every field must be of the given kind (pointer or slice).
+func newQueryCore(w *World, st reflect.Type, kind fieldKind) queryCore {
+	// 把現在 NewQuery 裡的內容搬進來，只改「檢查欄位」那一步：
+	//
+	//   kind == pointerFields：f.Type.Kind() 必須是 reflect.Pointer
+	//   kind == sliceFields：  f.Type.Kind() 必須是 reflect.Slice
+	//   不符合 → panic，訊息說明要寫成 *T 或 []T
+	//
+	// 兩種情況，component 型別都是 f.Type.Elem()：
+	//   *Position 的 Elem() 是 Position
+	//   []Position 的 Elem() 也是 Position
+	//
+	// 最後呼叫 c.refresh()，回傳 c
+
 	if st.Kind() != reflect.Struct {
 		panic("kin: query type must be a struct")
 	}
 	if st.NumField() == 0 {
 		panic("kin: query struct must have at least one field")
 	}
-
-	// 2. 每個欄位 f：
-	//      f.Type.Kind() != reflect.Pointer
-	//        → panic，訊息說明要寫成 *T，例如 "kin: query field Pos must be a pointer (*Position)"
-	//      c := w.componentIDOf(f.Type.Elem())   ← Elem()：*Position → Position
-	//      fields = append(fields, queryField{f.Offset, c})
 
 	fields := make([]queryField, 0, st.NumField())
 	for f := range st.Fields() {
@@ -65,7 +72,6 @@ func NewQuery[S any](w *World) *Query[S] {
 		fields = append(fields, queryField{f.Offset, id})
 	}
 
-	// 3. ids := 所有 c，排序；相鄰重複 → panic（同一個 component 寫兩次）
 	ids := make([]ID, 0, len(fields))
 	for _, f := range fields {
 		ids = append(ids, f.id)
@@ -77,8 +83,7 @@ func NewQuery[S any](w *World) *Query[S] {
 		}
 	}
 
-	// 4. 建立 Query：w、fields、ids、byTable（記得 make）
-	q := &Query[S]{
+	q := queryCore{
 		w:       w,
 		fields:  fields,
 		ids:     ids,
@@ -90,21 +95,12 @@ func NewQuery[S any](w *World) *Query[S] {
 	return q
 }
 
-// refresh checks tables created since the last refresh and adds the matching ones.
-func (q *Query[S]) refresh() {
-	// for i := q.seen; i < len(q.w.tables); i++：
-	//     t := q.w.tables[i]
-	//     t 有 q.ids 裡的每一個嗎？（每個都 t.Has(id)）
-	//       沒有 → 跳過
-	//       有   → cols := 對每個 field：t.Column(field.id)（tag 會是 nil，沒關係）
-	//              q.byTable[t] = len(q.matches)
-	//              q.matches = append(q.matches, queryMatch{t, cols})
-	// q.seen = len(q.w.tables)
-
-	for i := q.seen; i < len(q.w.tables); i++ {
-		t := q.w.tables[i]
+// refresh adds tables created since the last call.
+func (c *queryCore) refresh() {
+	for i := c.seen; i < len(c.w.tables); i++ {
+		t := c.w.tables[i]
 		hasAll := true
-		for _, id := range q.ids {
+		for _, id := range c.ids {
 			if !t.Has(id) {
 				hasAll = false
 				break
@@ -113,14 +109,32 @@ func (q *Query[S]) refresh() {
 		if !hasAll {
 			continue
 		}
-		cols := make([]*component.Column, len(q.fields))
-		for i, f := range q.fields {
+		cols := make([]*component.Column, len(c.fields))
+		for i, f := range c.fields {
 			cols[i] = t.Column(f.id)
 		}
-		q.byTable[t] = len(q.matches)
-		q.matches = append(q.matches, queryMatch{t, cols})
+		c.byTable[t] = len(c.matches)
+		c.matches = append(c.matches, queryMatch{t, cols})
 	}
-	q.seen = len(q.w.tables)
+	c.seen = len(c.w.tables)
+}
+
+// Query finds every entity that has all components named by the fields of S.
+// Every field of S must be a pointer to a component type, e.g.
+//
+//	struct{ Pos *Position; Vel *Velocity }
+//
+// Build it once with NewQuery and reuse it.
+type Query[S any] struct {
+	queryCore
+}
+
+// NewQuery builds a query for the components named by the fields of S.
+func NewQuery[S any](w *World) *Query[S] {
+	st := reflect.TypeFor[S]()
+	return &Query[S]{
+		queryCore: newQueryCore(w, st, pointerFields),
+	}
 }
 
 // fill builds an S whose pointer fields point at row of m's columns.

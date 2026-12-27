@@ -21,6 +21,7 @@ type World struct {
 	tables     []*component.Table
 	tableByKey map[string]*component.Table
 	plans      map[reflect.Type]*bundlePlan
+	iterating  int
 }
 
 func NewWorld() *World {
@@ -35,6 +36,7 @@ func NewWorld() *World {
 
 // Spawn creates a new entity in the world.
 func (w *World) Spawn() id.ID {
+	w.CheckNotIterating()
 	e := w.index.Create()
 	row := w.empty.AppendRow(e)
 	w.index.SetLocation(e, w.empty, row)
@@ -43,6 +45,7 @@ func (w *World) Spawn() id.ID {
 
 // Destroy removes an entity from the world.
 func (w *World) Destroy(entity ID) bool {
+	w.CheckNotIterating()
 	table, row, ok := w.index.Location(entity)
 	if !ok {
 		return false
@@ -67,6 +70,7 @@ func (w *World) Set[T any](e ID, v T) {
 	c := w.ComponentID[T]()
 
 	if !table.Has(c) {
+		w.CheckNotIterating()
 		ids := slices.Clone(table.IDs())
 		ids = append(ids, c)
 		slices.Sort(ids)
@@ -124,6 +128,7 @@ func (w *World) Remove[T any](e ID) {
 	}
 
 	if table.Has(c) {
+		w.CheckNotIterating()
 		ids := slices.Clone(table.IDs())
 		ids = slices.DeleteFunc(ids, func(id id.ID) bool { return id == c })
 		slices.Sort(ids)
@@ -284,6 +289,7 @@ func (w *World) planFor(bt reflect.Type) *bundlePlan {
 }
 
 func (w *World) SpawnBundle[T any](b T) ID {
+	w.CheckNotIterating()
 	plans := w.planFor(reflect.TypeFor[T]())
 	e := w.index.Create()
 	row := plans.table.AppendRow(e)
@@ -294,4 +300,10 @@ func (w *World) SpawnBundle[T any](b T) ID {
 		fieldPlan.col.SetFrom(row, unsafe.Add(base, fieldPlan.offset))
 	}
 	return e
+}
+
+func (w *World) CheckNotIterating() {
+	if w.iterating > 0 {
+		panic("cannot modify world while iterating")
+	}
 }

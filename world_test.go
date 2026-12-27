@@ -602,3 +602,384 @@ func TestSpawnBundleNonStructPanics(t *testing.T) {
 	}()
 	w.SpawnBundle(42)
 }
+
+// --- query ---------------------------------------------------------------------
+
+type move struct {
+	Pos *position
+	Vel *velocity
+}
+
+// collect runs Each and returns the visited entities as a set.
+func collect[S any](q *kin.Query[S]) map[kin.ID]bool {
+	seen := map[kin.ID]bool{}
+	for e := range q.Each() {
+		seen[e] = true
+	}
+	return seen
+}
+
+func sameSet(t *testing.T, got map[kin.ID]bool, want ...kin.ID) {
+	t.Helper()
+	if len(got) != len(want) {
+		t.Fatalf("visited %d entities, want %d", len(got), len(want))
+	}
+	for _, e := range want {
+		if !got[e] {
+			t.Fatalf("entity %#016x was not visited", uint64(e))
+		}
+	}
+}
+
+func TestQueryEachVisitsAllMatching(t *testing.T) {
+	w := kin.NewWorld()
+	pv := w.SpawnBundle(struct {
+		P position
+		V velocity
+	}{})
+	pvn := w.SpawnBundle(struct { // a different table that also matches
+		P position
+		V velocity
+		N name
+	}{})
+	w.SpawnBundle(struct{ P position }{}) // no velocity: must not match
+	w.SpawnBundle(struct{ V velocity }{}) // no position: must not match
+	w.Spawn()                             // nothing
+
+	sameSet(t, collect(kin.NewQuery[move](w)), pv, pvn)
+}
+
+func TestQueryEachGivesThatEntitysComponents(t *testing.T) {
+	w := kin.NewWorld()
+	for i := 0; i < 20; i++ {
+		w.SpawnBundle(struct {
+			P position
+			V velocity
+		}{position{float64(i), 0}, velocity{float64(i * 10), 0}})
+	}
+
+	for e, m := range kin.NewQuery[move](w).Each() {
+		if *m.Pos != *w.Get[position](e) || *m.Vel != *w.Get[velocity](e) {
+			t.Fatalf("entity %#016x: query gave %v %v, Get gives %v %v",
+				uint64(e), *m.Pos, *m.Vel, *w.Get[position](e), *w.Get[velocity](e))
+		}
+	}
+}
+
+func TestQueryEachWritesBack(t *testing.T) {
+	w := kin.NewWorld()
+	e := w.SpawnBundle(struct {
+		P position
+		V velocity
+	}{position{1, 1}, velocity{2, 3}})
+
+	for _, m := range kin.NewQuery[move](w).Each() {
+		m.Pos.X += m.Vel.X
+		m.Pos.Y += m.Vel.Y
+	}
+
+	if got := *w.Get[position](e); got != (position{3, 4}) {
+		t.Errorf("position = %v after the query wrote to it, want {3 4}", got)
+	}
+}
+
+func TestQuerySingleComponent(t *testing.T) {
+	w := kin.NewWorld()
+	a := w.SpawnBundle(struct{ P position }{})
+	b := w.SpawnBundle(struct {
+		P position
+		V velocity
+	}{})
+	w.SpawnBundle(struct{ V velocity }{})
+
+	sameSet(t, collect(kin.NewQuery[struct{ Pos *position }](w)), a, b)
+}
+
+// A tag field filters, but has no data: its pointer stays nil.
+func TestQueryTagField(t *testing.T) {
+	w := kin.NewWorld()
+	bad := w.SpawnBundle(struct {
+		P position
+		E enemy
+	}{})
+	w.SpawnBundle(struct{ P position }{})
+
+	type enemies struct {
+		Pos   *position
+		Enemy *enemy
+	}
+	q := kin.NewQuery[enemies](w)
+	sameSet(t, collect(q), bad)
+	for _, m := range q.Each() {
+		if m.Enemy != nil {
+			t.Errorf("tag field pointer = %p, want nil", m.Enemy)
+		}
+		if m.Pos == nil {
+			t.Errorf("data field pointer is nil")
+		}
+	}
+}
+
+func TestQueryEachEmpty(t *testing.T) {
+	w := kin.NewWorld()
+	w.Spawn()
+	for range kin.NewQuery[move](w).Each() {
+		t.Fatalf("Each visited an entity in a world with no matches")
+	}
+}
+
+func TestQuerySkipsDestroyed(t *testing.T) {
+	w := kin.NewWorld()
+	type pb struct {
+		P position
+		V velocity
+	}
+	a, b := w.SpawnBundle(pb{}), w.SpawnBundle(pb{})
+	w.Destroy(a)
+
+	sameSet(t, collect(kin.NewQuery[move](w)), b)
+}
+
+// Tables created after the query was built must still be found.
+func TestQuerySeesTablesCreatedLater(t *testing.T) {
+	w := kin.NewWorld()
+	q := kin.NewQuery[move](w)
+
+	e := w.SpawnBundle(struct {
+		P position
+		V velocity
+		N name
+	}{})
+
+	sameSet(t, collect(q), e)
+	if _, ok := q.Get(e); !ok {
+		t.Errorf("Get on an entity in a table created after the query: ok = false")
+	}
+}
+
+// Running Each twice must not visit anything twice.
+func TestQueryEachTwice(t *testing.T) {
+	w := kin.NewWorld()
+	e := w.SpawnBundle(struct {
+		P position
+		V velocity
+	}{})
+	q := kin.NewQuery[move](w)
+
+	for i := 0; i < 2; i++ {
+		n := 0
+		for range q.Each() {
+			n++
+		}
+		if n != 1 {
+			t.Fatalf("pass %d visited %d entities, want 1", i, n)
+		}
+	}
+	_ = e
+}
+
+func TestQueryGet(t *testing.T) {
+	w := kin.NewWorld()
+	e := w.SpawnBundle(struct {
+		P position
+		V velocity
+	}{position{1, 2}, velocity{3, 4}})
+	q := kin.NewQuery[move](w)
+
+	m, ok := q.Get(e)
+	if !ok {
+		t.Fatalf("Get: ok = false for a matching entity")
+	}
+	if *m.Pos != (position{1, 2}) || *m.Vel != (velocity{3, 4}) {
+		t.Errorf("Get = %v %v, want {1 2} {3 4}", *m.Pos, *m.Vel)
+	}
+
+	m.Vel.Y = 10 // writes go straight to the entity
+	if got := w.Get[velocity](e).Y; got != 10 {
+		t.Errorf("velocity Y = %v after writing through Get, want 10", got)
+	}
+}
+
+func TestQueryGetNotMatching(t *testing.T) {
+	w := kin.NewWorld()
+	tree := w.SpawnBundle(struct{ P position }{})
+
+	m, ok := kin.NewQuery[move](w).Get(tree)
+	if ok {
+		t.Errorf("Get on an entity without velocity: ok = true")
+	}
+	if m.Pos != nil || m.Vel != nil {
+		t.Errorf("Get returned non-nil pointers with ok = false")
+	}
+}
+
+func TestQueryGetDead(t *testing.T) {
+	w := kin.NewWorld()
+	e := w.SpawnBundle(struct {
+		P position
+		V velocity
+	}{})
+	q := kin.NewQuery[move](w)
+	w.Destroy(e)
+
+	if _, ok := q.Get(e); ok {
+		t.Errorf("Get on a destroyed entity: ok = true")
+	}
+}
+
+// An entity that gains a component moves table; Get must follow it.
+func TestQueryGetAfterEntityMoves(t *testing.T) {
+	w := kin.NewWorld()
+	e := w.SpawnBundle(struct{ P position }{position{1, 2}})
+	q := kin.NewQuery[move](w)
+
+	if _, ok := q.Get(e); ok {
+		t.Fatalf("matched before it had velocity")
+	}
+	w.Set(e, velocity{3, 4})
+
+	m, ok := q.Get(e)
+	if !ok || *m.Pos != (position{1, 2}) || *m.Vel != (velocity{3, 4}) {
+		t.Fatalf("after Set: ok = %v", ok)
+	}
+}
+
+func TestNewQueryBadSpecPanics(t *testing.T) {
+	w := kin.NewWorld()
+	cases := map[string]func(){
+		"not a struct":      func() { kin.NewQuery[int](w) },
+		"non-pointer field": func() { kin.NewQuery[struct{ Pos position }](w) },
+		"component itself":  func() { kin.NewQuery[position](w) }, // fields are float64, not pointers
+		"no fields":         func() { kin.NewQuery[struct{}](w) },
+		"duplicate":         func() { kin.NewQuery[struct{ A, B *position }](w) },
+	}
+	for name, f := range cases {
+		t.Run(name, func(t *testing.T) {
+			defer func() {
+				if recover() == nil {
+					t.Errorf("NewQuery did not panic")
+				}
+			}()
+			f()
+		})
+	}
+}
+
+// --- structural changes while iterating ----------------------------------------
+
+func panics(f func()) (did bool) {
+	defer func() { did = recover() != nil }()
+	f()
+	return false
+}
+
+func TestStructuralChangeDuringEachPanics(t *testing.T) {
+	type pv struct {
+		P position
+		V velocity
+	}
+	cases := map[string]func(w *kin.World, e kin.ID){
+		"Spawn":           func(w *kin.World, _ kin.ID) { w.Spawn() },
+		"SpawnBundle":     func(w *kin.World, _ kin.ID) { w.SpawnBundle(pv{}) },
+		"Destroy":         func(w *kin.World, e kin.ID) { w.Destroy(e) },
+		"Set new":         func(w *kin.World, e kin.ID) { w.Set(e, name{"x"}) },
+		"Remove existing": func(w *kin.World, e kin.ID) { w.Remove[velocity](e) },
+	}
+	for opName, op := range cases {
+		t.Run(opName, func(t *testing.T) {
+			w := kin.NewWorld()
+			w.SpawnBundle(pv{})
+			for e := range kin.NewQuery[move](w).Each() {
+				if !panics(func() { op(w, e) }) {
+					t.Errorf("%s during Each did not panic", opName)
+				}
+				break
+			}
+			// The lock must be released once the loop is over.
+			if panics(func() { w.Spawn() }) {
+				t.Errorf("Spawn after the loop panicked: iteration lock not released")
+			}
+		})
+	}
+}
+
+// Changing a component the entity already has does not change structure.
+func TestSetExistingDuringEachIsAllowed(t *testing.T) {
+	w := kin.NewWorld()
+	e := w.SpawnBundle(struct {
+		P position
+		V velocity
+	}{})
+
+	for ent := range kin.NewQuery[move](w).Each() {
+		if panics(func() { w.Set(ent, position{7, 7}) }) {
+			t.Fatalf("Set of an existing component during Each panicked")
+		}
+	}
+	if got := *w.Get[position](e); got != (position{7, 7}) {
+		t.Errorf("position = %v, want {7 7}", got)
+	}
+}
+
+func TestBreakReleasesIterationLock(t *testing.T) {
+	w := kin.NewWorld()
+	type pv struct {
+		P position
+		V velocity
+	}
+	w.SpawnBundle(pv{})
+	w.SpawnBundle(pv{})
+
+	for range kin.NewQuery[move](w).Each() {
+		break
+	}
+	if panics(func() { w.Spawn() }) {
+		t.Fatalf("Spawn after break panicked: iteration lock not released")
+	}
+}
+
+// A panic inside the loop body must also release the lock.
+func TestPanicInLoopReleasesIterationLock(t *testing.T) {
+	w := kin.NewWorld()
+	w.SpawnBundle(struct {
+		P position
+		V velocity
+	}{})
+
+	panics(func() {
+		for range kin.NewQuery[move](w).Each() {
+			panic("boom")
+		}
+	})
+	if panics(func() { w.Spawn() }) {
+		t.Fatalf("Spawn after a panicking loop panicked: iteration lock not released")
+	}
+}
+
+// Iterating one query inside another is fine; the lock is held until both end.
+func TestNestedEach(t *testing.T) {
+	w := kin.NewWorld()
+	type pv struct {
+		P position
+		V velocity
+	}
+	w.SpawnBundle(pv{})
+	w.SpawnBundle(pv{})
+	outer, inner := kin.NewQuery[move](w), kin.NewQuery[struct{ Pos *position }](w)
+
+	pairs := 0
+	for range outer.Each() {
+		for range inner.Each() {
+			pairs++
+		}
+		if !panics(func() { w.Spawn() }) {
+			t.Errorf("Spawn inside the outer loop (after the inner ended) did not panic")
+		}
+	}
+	if pairs != 4 {
+		t.Errorf("visited %d pairs, want 4", pairs)
+	}
+	if panics(func() { w.Spawn() }) {
+		t.Errorf("Spawn after both loops panicked")
+	}
+}

@@ -103,3 +103,33 @@ func TestBundlePlanIsCached(t *testing.T) {
 		t.Errorf("planFor returned a different plan on the second call")
 	}
 }
+
+// refresh only adds tables it hasn't seen, so repeated Each/Get calls never
+// duplicate matches.
+func TestQueryRefreshDoesNotDuplicate(t *testing.T) {
+	w := NewWorld()
+	type spec struct{ P *ipos }
+	w.SpawnBundle(struct{ P ipos }{})
+	q := NewQuery[spec](w)
+
+	for range q.Each() {
+	}
+	for range q.Each() {
+	}
+	if n := len(q.matches); n != 1 {
+		t.Fatalf("len(matches) = %d after two Each calls, want 1", n)
+	}
+	if q.seen != len(w.tables) {
+		t.Errorf("seen = %d, len(w.tables) = %d", q.seen, len(w.tables))
+	}
+
+	w.SpawnBundle(struct {
+		P ipos
+		V ivel
+	}{}) // a second matching table
+	for range q.Each() {
+	}
+	if n := len(q.matches); n != 2 {
+		t.Errorf("len(matches) = %d after a new matching table, want 2", n)
+	}
+}

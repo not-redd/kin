@@ -230,6 +230,7 @@ func (w *World) planFor(bt reflect.Type) *bundlePlan {
 			offset: offset,
 			id:     c,
 		})
+		ids = append(ids, c)
 	}
 
 	// check id has duplicate or not.
@@ -250,9 +251,8 @@ func (w *World) planFor(bt reflect.Type) *bundlePlan {
 		// it is tag so we skip
 		if col == nil {
 			continue
-		} else {
-			fields = append(fields, fieldPlan{data.offset, col})
 		}
+		fields = append(fields, fieldPlan{data.offset, col})
 	}
 
 	fieldPlan := &bundlePlan{
